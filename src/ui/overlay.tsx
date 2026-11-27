@@ -18,8 +18,11 @@ type PromptOptions = {
 type ConfirmOptions = { title: string; message: string; action: string; destructive?: boolean };
 type PickOptions = { title: string; options: { key: string; label: string; icon: IconName; active?: boolean }[] };
 
+type ToastAction = { label: string; onPress: () => void };
+
 type Overlay = {
-  toast(text: string): void;
+  /** A snackbar. With an `action` (Undo) it stays a little longer. */
+  toast(text: string, action?: ToastAction): void;
   /** One line of text: trimmed (raw when `secure`), or null when cancelled. */
   prompt(o: PromptOptions): Promise<string | null>;
   confirm(o: ConfirmOptions): Promise<boolean>;
@@ -39,17 +42,17 @@ export const useOverlay = () => useContext(Ctx)!;
 export function OverlayProvider({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const t = useTheme();
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ text: string; action?: ToastAction } | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const overlay = useMemo<Overlay>(
     () => ({
-      toast(text) {
+      toast(text, action) {
         clearTimeout(timer.current);
-        setMessage(text);
-        AccessibilityInfo.announceForAccessibility(text);
-        timer.current = setTimeout(() => setMessage(null), 4000);
+        setMessage({ text, action });
+        AccessibilityInfo.announceForAccessibility(action ? `${text}. ${action.label} available.` : text);
+        timer.current = setTimeout(() => setMessage(null), action ? 6000 : 4000);
       },
       prompt: (o) => new Promise((resolve) => setOpen({ kind: 'prompt', o, resolve })),
       confirm: (o) => new Promise((resolve) => setOpen({ kind: 'confirm', o, resolve })),
@@ -67,9 +70,20 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
     <Ctx.Provider value={overlay}>
       {children}
       {message ? (
-        <View pointerEvents="box-none" style={[styles.toastWrap, { bottom: insets.bottom + 88 }]}>
-          <View accessibilityLiveRegion="polite" style={[styles.toast, { backgroundColor: t.primary }]}>
-            <T style={{ color: t.onPrimary }}>{message}</T>
+        <View pointerEvents="box-none" style={[styles.toastWrap, { bottom: insets.bottom + 152 }]}>
+          <View accessibilityLiveRegion="polite" style={[styles.toast, { backgroundColor: t.primary, boxShadow: t.primaryShadow }]}>
+            <T style={[styles.toastText, { color: t.onPrimary }]}>{message.text}</T>
+            {message.action ? (
+              <LinkButton
+                label={message.action.label}
+                color={t.onPrimary}
+                onPress={() => {
+                  clearTimeout(timer.current);
+                  setMessage(null);
+                  message.action!.onPress();
+                }}
+              />
+            ) : null}
           </View>
         </View>
       ) : null}
@@ -195,8 +209,10 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
 
 const styles = StyleSheet.create({
   gap: { marginBottom: 16 },
+  // Sits above the tab bar and the floating + button (bottom offset set inline with the safe area).
   toastWrap: { position: 'absolute', left: 16, right: 16 },
-  toast: { borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14 },
+  toast: { borderRadius: 14, paddingLeft: 16, paddingRight: 4, minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  toastText: { flex: 1, paddingVertical: 14 },
   backdrop: { flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(0,0,0,0.35)' },
   dialog: { borderRadius: 24, borderWidth: 1, padding: 24, paddingBottom: 12, maxWidth: 480, width: '100%', alignSelf: 'center' },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 16, gap: 4 },

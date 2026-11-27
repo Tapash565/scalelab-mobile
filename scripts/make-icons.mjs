@@ -77,3 +77,21 @@ draw('android-icon-foreground.png', 1024, art); // Adaptive icon; app.json sets 
 draw('android-icon-monochrome.png', 1024, (x, y) => (lines.some((l) => inside(l, x, y)) ? null : inside(sheet, x, y) ? paper : null));
 // Splash: the tile reads on both the light and the dark launch background.
 draw('splash-icon.png', 512, (x, y) => (inside(plate, x, y) ? (art(x, y) ?? ink) : null));
+
+// Home-screen shortcuts (long-press the app icon): paper glyphs; app.json sets the ink background.
+// Drawn smaller than the app icon: launchers show shortcut art inside a tighter circle.
+const plus = [
+  [50, 38, 58, 70, 4],
+  [38, 50, 70, 58, 4],
+];
+draw('shortcut-new.png', 432, (x, y) => (plus.some((r) => inside(r, x, y)) ? paper : null));
+
+/** Distance from (x, y) to the segment (ax, ay)-(bx, by). */
+function toSegment(x, y, ax, ay, bx, by) {
+  const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)));
+  return Math.hypot(x - (ax + t * (bx - ax)), y - (ay + t * (by - ay)));
+}
+draw('shortcut-search.png', 432, (x, y) => {
+  const r = Math.hypot(x - 50, y - 50);
+  return (r >= 9 && r <= 14) || toSegment(x, y, 60, 60, 69, 69) <= 3.5 ? paper : null;
+});

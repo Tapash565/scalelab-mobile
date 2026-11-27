@@ -20,6 +20,33 @@ export type Note = {
   ownerName?: string;
   /** `VIEW` or `EDIT` on shared notes, absent on the user's own notes. */
   permission?: 'VIEW' | 'EDIT';
+  pinned: boolean;
+  /** Set while the note is in the trash. */
+  deletedAt: string | null;
+};
+export type Permission = 'VIEW' | 'EDIT';
+export type Share = { userId: string; name: string | null; email: string; permission: Permission; createdAt: string };
+export type AppNotification = {
+  id: string;
+  type: 'NOTE_SHARED' | 'NOTE_SHARE_REVOKED';
+  permission: Permission | null;
+  readAt: string | null;
+  createdAt: string;
+  actor: { id: string; name: string | null; email: string };
+  note: { id: string; title: string };
+};
+export type DayStats = { date: string; notesCreated: number; notesUpdated: number; notesDeleted: number; notesShared: number; foldersCreated: number };
+export type Stats = {
+  totals: { notes: number; folders: number; workspaces: number; pinned: number; trashed: number; sharedByMe: number; sharedWithMe: number };
+  daily: DayStats[];
+  streakDays: number;
+};
+export type Activity = {
+  id: string;
+  action: 'NOTE_CREATED' | 'NOTE_UPDATED' | 'NOTE_DELETED' | 'NOTE_SHARED' | 'NOTE_SHARE_REVOKED' | 'NOTE_RESTORED';
+  createdAt: string;
+  noteId: string | null;
+  noteTitle: string | null;
 };
 export type NotesPage = { notes: Note[]; hasNextPage: boolean; total: number };
 
@@ -77,6 +104,8 @@ function toNote(json: Json): Note {
     updatedAt: json.updatedAt,
     ownerName: owner ? owner.name?.trim() || owner.email : undefined,
     permission: json.permission ?? undefined,
+    pinned: json.pinned === true,
+    deletedAt: json.deletedAt ?? null,
   };
 }
 
@@ -155,11 +184,18 @@ export class ApiClient {
   createWorkspace = async (name: string) => (await this.send('POST', '/workspaces', { body: { name } })) as Workspace;
   getFolders = async () => ((await this.send('GET', '/folders')) as Json[]).map(toFolder);
   createFolder = async (name: string) => toFolder((await this.send('POST', '/folders', { body: { name } })) as Json);
+  renameFolder = async (id: string, name: string) => toFolder((await this.send('PATCH', `/folders/${id}`, { body: { name } })) as Json);
+  deleteFolder = (id: string) => this.send('DELETE', `/folders/${id}`);
+  renameWorkspace = async (id: string, name: string) => (await this.send('PATCH', `/workspaces/${id}`, { body: { name } })) as Workspace;
+  deleteWorkspace = (id: string) => this.send('DELETE', `/workspaces/${id}`);
 
   // Notes
 
-  async getNotes(q: { page?: number; limit?: number; search?: string; folderId?: string | null; sortBy?: string; sortOrder?: string } = {}) {
+  async getNotes(
+    q: { page?: number; limit?: number; search?: string; folderId?: string | null; sortBy?: string; sortOrder?: string; trashed?: boolean } = {},
+  ) {
     const query = {
+      trashed: q.trashed ? 'true' : undefined,
       page: String(q.page ?? 1),
       limit: String(q.limit ?? 20),
       search: q.search || undefined,
@@ -180,10 +216,29 @@ export class ApiClient {
   updateNote = (id: string, title: string, content: string, folderId: string | null, keepFolder = false) =>
     this.send('PATCH', `/notes/${id}`, { body: { title, content, ...(keepFolder ? {} : { folderId }) } });
 
+  /** Moves the note to the trash; `restoreNote` brings it back. */
   deleteNote = (id: string) => this.send('DELETE', `/notes/${id}`);
+  restoreNote = async (id: string) => toNote((await this.send('POST', `/notes/${id}/restore`)) as Json);
+  deleteForever = (id: string) => this.send('DELETE', `/notes/${id}/permanent`);
+  emptyTrash = async () => ((await this.send('DELETE', '/notes/trash')) as Json).deleted as number;
+  setPinned = async (id: string, pinned: boolean) => toNote((await this.send(pinned ? 'POST' : 'DELETE', `/notes/${id}/pin`)) as Json);
 
-  shareNote = (id: string, userId: string, permission: 'VIEW' | 'EDIT') =>
-    this.send('POST', `/notes/${id}/shares`, { body: { sharedWithUserId: userId, permission } });
+  /** `who` is an email or a user ID. Sharing again with the same person changes their permission. */
+  shareNote = (id: string, who: string, permission: Permission) =>
+    this.send('POST', `/notes/${id}/shares`, { body: { ...(who.includes('@') ? { email: who } : { sharedWithUserId: who }), permission } });
+  getShares = async (id: string) => (await this.send('GET', `/notes/${id}/shares`)) as Share[];
+  revokeShare = (id: string, userId: string) => this.send('DELETE', `/notes/${id}/shares/${userId}`);
+
+  // Notifications, stats and activity
+
+  getNotifications = async () =>
+    (await this.send('GET', '/notifications', { query: { limit: '50' } })) as { data: AppNotification[]; unreadCount: number };
+  markRead = (id: string) => this.send('POST', `/notifications/${id}/read`);
+  markAllRead = () => this.send('POST', '/notifications/read-all');
+  getStats = async (days = 30) => (await this.send('GET', '/user/stats', { query: { days: String(days) } })) as Stats;
+  getActivity = async (limit = 30) => ((await this.send('GET', '/user/activity', { query: { limit: String(limit) } })) as { data: Activity[] }).data;
+  /** Everything the account holds, as the API's JSON export. */
+  exportData = () => this.send('GET', '/user/export');
 
   // Transport
 

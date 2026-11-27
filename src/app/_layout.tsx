@@ -1,28 +1,78 @@
-import { Stack } from 'expo-router';
+import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, useFonts } from '@expo-google-fonts/inter';
+import * as QuickActions from 'expo-quick-actions';
+import { useQuickActionCallback } from 'expo-quick-actions/hooks';
+import { router, Stack } from 'expo-router';
 import { NavigationBar } from 'expo-navigation-bar';
+import { useShareIntent } from 'expo-share-intent';
 import { StatusBar } from 'expo-status-bar';
+import { useEffect, useRef, useState } from 'react';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { useSession } from '@/lib/store';
-import { AuthScreen, LegalScreen, OfflineScreen, SplashScreen } from '@/ui/gates';
+import { usePrefs } from '@/lib/prefs';
+import { openSharedText, useSession } from '@/lib/store';
+import { AuthScreen, LegalScreen, LockScreen, OfflineScreen, SplashScreen } from '@/ui/gates';
 import { OverlayProvider } from '@/ui/overlay';
 import { useTheme } from '@/ui/theme';
+
+// Long-press the app icon. Android draws the icons named here from app.json (expo-quick-actions plugin).
+const shortcuts: QuickActions.Action[] = [
+  { id: 'new', title: 'New note', icon: 'shortcut_new', params: { href: '/note' } },
+  { id: 'search', title: 'Search notes', icon: 'shortcut_search', params: { href: '/?focus=search' } },
+];
 
 // The navigator only exists while signed in, so signing out (or an expired session) drops every open screen.
 export default function RootLayout() {
   const { status } = useSession();
+  const p = usePrefs();
   const t = useTheme();
+  const [fontsLoaded] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold });
+  const ready = status === 'ready';
+
+  // A shortcut or shared text can arrive before sign-in finishes; hold it until the navigator exists.
+  const pending = useRef((QuickActions.initial?.params?.href as string | undefined) ?? null);
+  const [shortcutTick, setShortcutTick] = useState(0);
+  useQuickActionCallback((action) => {
+    pending.current = (action.params?.href as string | undefined) ?? null;
+    setShortcutTick((n) => n + 1);
+  });
+  const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent();
+
+  useEffect(() => {
+    QuickActions.setItems(ready ? shortcuts : []).catch(() => {});
+  }, [ready]);
+
+  useEffect(() => {
+    const href = pending.current;
+    if (!ready || !href) return;
+    pending.current = null;
+    router.push(href as never);
+  }, [ready, shortcutTick]);
+
+  useEffect(() => {
+    if (!ready || !hasShareIntent) return;
+    // Android sends a shared link as text too, so text covers both.
+    const content = (shareIntent.text || shareIntent.webUrl || '').trim();
+    resetShareIntent();
+    if (content) openSharedText(shareIntent.meta?.title?.trim() || content.split('\n')[0].slice(0, 80), content);
+  }, [ready, hasShareIntent, shareIntent, resetShareIntent]);
+
+  const booting = status === 'loading' || !fontsLoaded || !p.loaded;
   return (
-    <SafeAreaProvider>
-      <OverlayProvider>
-        <StatusBar style="auto" />
-        <NavigationBar style="auto" />
-        {status === 'loading' ? <SplashScreen /> : null}
-        {status === 'offline' ? <OfflineScreen /> : null}
-        {status === 'signedOut' ? <AuthScreen /> : null}
-        {status === 'needsLegal' ? <LegalScreen /> : null}
-        {status === 'ready' ? <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.background } }} /> : null}
-      </OverlayProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: t.background }}>
+      <SafeAreaProvider>
+        <OverlayProvider>
+          <StatusBar style="auto" />
+          <NavigationBar style="auto" />
+          {booting ? <SplashScreen /> : null}
+          {!booting && status === 'offline' ? <OfflineScreen /> : null}
+          {!booting && status === 'signedOut' ? <AuthScreen /> : null}
+          {!booting && status === 'needsLegal' ? <LegalScreen /> : null}
+          {!booting && ready ? <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.background } }} /> : null}
+          {/* Over the navigator, not instead of it, so an open editor keeps its text while locked. */}
+          {!booting && p.locked && status !== 'signedOut' ? <LockScreen /> : null}
+        </OverlayProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

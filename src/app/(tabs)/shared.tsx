@@ -60,7 +60,7 @@ export default function SharedScreen() {
       <MessageBody
         icon="group"
         title="Nothing shared with you yet"
-        body="When someone shares a note with you, it shows up here. They need your user ID from the Profile tab."
+        body="When someone shares a note with you, it shows up here. All they need is your email."
       />
     );
 

@@ -22,6 +22,20 @@ export function useSession() {
 const opened = new Map<string, Note>();
 export const openedNote = (id: string) => opened.get(id);
 
+// Text another app shared into ScaleLab, waiting for the editor to pick it up.
+let incoming: { title: string; content: string } | null = null;
+export function takeIncoming() {
+  const value = incoming;
+  incoming = null;
+  return value;
+}
+
+/** Opens a new note holding text shared from another app. */
+export function openSharedText(title: string, content: string) {
+  incoming = { title, content };
+  router.push({ pathname: '/note', params: { incoming: '1' } });
+}
+
 /** Opens the editor on `note`, or on a new note filed in `folderId`. */
 export function openNote(note?: Note, folderId?: string | null) {
   if (note) opened.set(note.id, note);

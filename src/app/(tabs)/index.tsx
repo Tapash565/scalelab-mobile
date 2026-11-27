@@ -1,13 +1,17 @@
-import { router } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, RefreshControl, ScrollView, StyleSheet, type TextInput, View } from 'react-native';
+import { Pressable as GesturePressable } from 'react-native-gesture-handler';
+import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
+import Animated, { LinearTransition } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import type { Note } from '@/lib/api';
+import { isShared, type Note } from '@/lib/api';
 import { openNote, session, useSession } from '@/lib/store';
 import { errorText, Header, MessageBody, NoteCard, WorkspaceTitle } from '@/ui/common';
+import { useNoteActions } from '@/ui/note-actions';
 import { useOverlay } from '@/ui/overlay';
-import { Icon, Skeleton, SoftButton, SoftChip, SoftFab, SoftField, SoftIconButton } from '@/ui/soft';
+import { Icon, type IconName, Skeleton, SoftButton, SoftChip, SoftFab, SoftField, SoftIconButton, SoftSurface, T } from '@/ui/soft';
 import { useTheme } from '@/ui/theme';
 
 const pageSize = 20;
@@ -17,10 +21,19 @@ const sorts = [
   { key: 'title', label: 'Title A to Z', field: 'title', order: 'asc' },
 ] as const;
 
+// Cards slide into place when one is pinned, trashed or added. Reanimated skips it under Reduce motion.
+const reflow = LinearTransition.duration(220);
+
+/** Pinned notes first, keeping the server's order within each group (the API sorts the same way). */
+const pinnedFirst = (notes: Note[]) => [...notes].sort((a, b) => Number(b.pinned) - Number(a.pinned));
+
 export default function NotesScreen() {
   const s = useSession();
   const t = useTheme();
   const { toast, pick } = useOverlay();
+  const actions = useNoteActions();
+  const params = useLocalSearchParams<{ focus?: string }>();
+  const searchField = useRef<TextInput>(null);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<(typeof sorts)[number]>(sorts[0]);
@@ -41,6 +54,23 @@ export default function NotesScreen() {
     const timer = setTimeout(() => setQuery(search.trim()), 350);
     return () => clearTimeout(timer);
   }, [search]);
+
+  // The "Search notes" home-screen shortcut lands here with ?focus=search.
+  useEffect(() => {
+    if (params.focus !== 'search') return;
+    const timer = setTimeout(() => searchField.current?.focus(), 300);
+    router.setParams({ focus: undefined });
+    return () => clearTimeout(timer);
+  }, [params.focus]);
+
+  // The bell's count: on focus and whenever the app comes back to the foreground.
+  useFocusEffect(
+    useCallback(() => {
+      session.refreshUnread();
+      const sub = AppState.addEventListener('change', (state) => state === 'active' && session.refreshUnread());
+      return () => sub.remove();
+    }, []),
+  );
 
   const fetchPage = useCallback(
     (n: number) => session.api.getNotes({ page: n, limit: pageSize, search: query, folderId, sortBy: sort.field, sortOrder: sort.order }),
@@ -95,6 +125,22 @@ export default function NotesScreen() {
     if (next) setSort(next);
   };
 
+  const togglePin = async (note: Note) => {
+    const updated = await actions.togglePin(note);
+    if (updated) setList((l) => ({ ...l, notes: pinnedFirst(l.notes.map((n) => (n.id === updated.id ? { ...n, pinned: updated.pinned } : n))) }));
+  };
+
+  const trash = async (note: Note) => {
+    if (await actions.trash(note)) setList((l) => ({ ...l, notes: l.notes.filter((n) => n.id !== note.id) }));
+  };
+
+  const showMenu = async (note: Note) => {
+    const choice = await actions.menu(note);
+    if (choice === 'pin') togglePin(note);
+    else if (choice === 'move') actions.move(note);
+    else if (choice === 'trash') trash(note);
+  };
+
   const filtered = query !== '' || folderId != null;
   let empty;
   if (loading && notes.length === 0) {
@@ -110,18 +156,43 @@ export default function NotesScreen() {
       <MessageBody
         icon={filtered ? 'search-off' : 'note-add'}
         title={filtered ? 'No matching notes' : 'No notes yet'}
-        body={filtered ? 'Try another search or folder.' : 'Tap + to write your first one.'}
+        body={filtered ? 'Try another search or folder.' : 'Tap + to write your first one. Swipe a note to pin it or move it to the trash.'}
       />
     );
   }
 
   return (
     <SafeAreaView edges={['top']} style={styles.fill}>
-      <Header title={<WorkspaceTitle />} right={<SoftIconButton flat icon="sort" label="Sort notes" onPress={pickSort} />} />
-      <FlatList
+      <Header
+        title={<WorkspaceTitle />}
+        right={
+          <View style={styles.headerActions}>
+            <SoftIconButton flat icon="notifications-none" label="Notifications" badge={s.unread} onPress={() => router.push('/notifications')} />
+            <SoftIconButton flat icon="sort" label="Sort notes" onPress={pickSort} />
+          </View>
+        }
+      />
+      <Animated.FlatList
         data={loading && notes.length === 0 ? [] : notes}
         keyExtractor={(n) => n.id}
-        renderItem={({ item }) => <NoteCard note={item} onPress={() => openNote(item)} />}
+        itemLayoutAnimation={reflow}
+        renderItem={({ item }) =>
+          isShared(item) ? (
+            <NoteCard note={item} onPress={() => openNote(item)} />
+          ) : (
+            <SwipeRow note={item} onPin={() => togglePin(item)} onTrash={() => trash(item)}>
+              <NoteCard
+                note={item}
+                onPress={() => openNote(item)}
+                onLongPress={() => showMenu(item)}
+                actions={[
+                  { name: 'pin', label: item.pinned ? 'Unpin' : 'Pin to top', run: () => togglePin(item) },
+                  { name: 'trash', label: 'Move to trash', run: () => trash(item) },
+                ]}
+              />
+            </SwipeRow>
+          )
+        }
         ItemSeparatorComponent={Gap}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.list}
@@ -131,6 +202,7 @@ export default function NotesScreen() {
         ListHeaderComponent={
           <View style={styles.top}>
             <SoftField
+              ref={searchField}
               value={search}
               onChangeText={setSearch}
               placeholder="Search notes"
@@ -156,6 +228,48 @@ export default function NotesScreen() {
   );
 }
 
+/** Swipe right to reveal Pin, left to reveal Trash; tap the revealed button to do it. */
+function SwipeRow({ note, onPin, onTrash, children }: { note: Note; onPin: () => void; onTrash: () => void; children: ReactNode }) {
+  const t = useTheme();
+  const action = (icon: IconName, label: string, color: string, run: () => void, side: 'left' | 'right') =>
+    function Panel(_p: unknown, _x: unknown, methods: SwipeableMethods) {
+      return (
+        <View style={[styles.swipePanel, side === 'left' ? styles.swipeLeft : styles.swipeRight]}>
+          {/* Gesture-handler's Pressable: React Native's own never receives taps inside a Swipeable's panel. */}
+          <GesturePressable
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            style={styles.fill}
+            onPress={() => {
+              methods.close();
+              run();
+            }}
+          >
+            {({ pressed }) => (
+              <SoftSurface inset radius={18} style={[styles.swipeButton, { opacity: pressed ? 0.7 : 1 }]}>
+                <Icon name={icon} color={color} />
+                <T variant="small" style={{ color }}>{label}</T>
+              </SoftSurface>
+            )}
+          </GesturePressable>
+        </View>
+      );
+    };
+  return (
+    <ReanimatedSwipeable
+      friction={1.6}
+      leftThreshold={48}
+      rightThreshold={48}
+      overshootLeft={false}
+      overshootRight={false}
+      renderLeftActions={action('push-pin', note.pinned ? 'Unpin' : 'Pin', t.pin, onPin, 'left')}
+      renderRightActions={action('delete-outline', 'Trash', t.error, onTrash, 'right')}
+    >
+      {children}
+    </ReanimatedSwipeable>
+  );
+}
+
 const Gap = () => <View style={styles.gap} />;
 
 const styles = StyleSheet.create({
@@ -163,9 +277,14 @@ const styles = StyleSheet.create({
   // The bottom inset keeps the last card clear of the floating button.
   list: { flexGrow: 1, paddingHorizontal: 16, paddingBottom: 96 },
   top: { paddingTop: 4, paddingBottom: 12 },
+  headerActions: { flexDirection: 'row', alignItems: 'center' },
   searchIcon: { paddingLeft: 14 },
   chips: { gap: 8, paddingTop: 8, paddingVertical: 4, paddingHorizontal: 2 },
   skeletons: { gap: 14 },
   gap: { height: 14 },
   more: { padding: 16 },
+  swipePanel: { width: 96, justifyContent: 'center' },
+  swipeLeft: { paddingRight: 12 },
+  swipeRight: { paddingLeft: 12 },
+  swipeButton: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4 },
 });

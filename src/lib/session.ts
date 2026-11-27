@@ -18,6 +18,8 @@ export class Session {
   notesVersion = 0;
   /** Why the last boot could not reach the server (status `offline`). */
   error: string | null = null;
+  /** Unread notifications, for the bell on the Notes tab. */
+  unread = 0;
 
   readonly api: ApiClient;
   #store: TokenStore;
@@ -102,6 +104,23 @@ export class Session {
     await this.selectWorkspace(workspace);
   }
 
+  async renameWorkspace(name: string) {
+    const current = this.activeWorkspace!;
+    const renamed = await this.api.renameWorkspace(current.id, name);
+    this.workspaces = this.workspaces.map((w) => (w.id === renamed.id ? renamed : w));
+    if (this.activeWorkspace?.id === renamed.id) this.activeWorkspace = renamed;
+    this.#notify();
+  }
+
+  /** Deletes the active workspace with its notes and folders, then opens the first one left. */
+  async deleteWorkspace() {
+    const gone = this.activeWorkspace!.id;
+    await this.api.deleteWorkspace(gone);
+    this.workspaces = this.workspaces.filter((w) => w.id !== gone);
+    await this.selectWorkspace(this.workspaces[0]);
+    this.noteChanged();
+  }
+
   setFolderFilter(id: string | null) {
     this.folderFilter = id;
     this.#notify();
@@ -121,6 +140,36 @@ export class Session {
     const folder = await this.api.createFolder(name);
     if (this.activeWorkspace?.id !== workspaceId) return;
     this.folders = [...this.folders, folder].sort((a, b) => a.name.localeCompare(b.name));
+    this.#notify();
+  }
+
+  async renameFolder(id: string, name: string) {
+    const folder = await this.api.renameFolder(id, name);
+    this.folders = this.folders.map((f) => (f.id === id ? folder : f)).sort((a, b) => a.name.localeCompare(b.name));
+    this.#notify();
+  }
+
+  /** Its notes stay, unfiled. */
+  async deleteFolder(id: string) {
+    await this.api.deleteFolder(id);
+    this.folders = this.folders.filter((f) => f.id !== id);
+    if (this.folderFilter === id) this.folderFilter = null;
+    this.noteChanged();
+  }
+
+  /** Quiet: a failed check keeps the last count. */
+  async refreshUnread() {
+    try {
+      const { unreadCount } = await this.api.getNotifications();
+      if (unreadCount !== this.unread) {
+        this.unread = unreadCount;
+        this.#notify();
+      }
+    } catch {}
+  }
+
+  setUnread(count: number) {
+    this.unread = count;
     this.#notify();
   }
 
@@ -174,6 +223,7 @@ export class Session {
   }
 
   async #reset() {
+    this.unread = 0;
     this.profile = null;
     this.workspaces = [];
     this.activeWorkspace = null;

@@ -4,7 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon, type IconName, SoftSurface, T } from '@/ui/soft';
-import { useTheme } from '@/ui/theme';
+import { fonts, useTheme } from '@/ui/theme';
 
 const tabs: Record<string, { label: string; icon: IconName }> = {
   index: { label: 'Notes', icon: 'description' },
@@ -59,7 +59,7 @@ function SoftNavBar({ state, navigation }: BottomTabBarProps) {
             >
               <Icon name={tab.icon} color={color} />
               {/* Four labels do not fit side by side at the 2x system font size, so cap the scaling. */}
-              <T variant="small" numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color, fontWeight: focused ? '600' : '400' }}>
+              <T variant="small" numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color, fontFamily: focused ? fonts.semibold : fonts.regular }}>
                 {tab.label}
               </T>
             </SoftSurface>

@@ -2,10 +2,11 @@ import type { ReactNode } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 
 import { ApiException, canEdit, isShared, type Note } from '@/lib/api';
+import { previewText, progress } from '@/lib/checklist';
 import { useSession, webUrl } from '@/lib/store';
 
 import { useOverlay } from './overlay';
-import { Icon, type IconName, SoftCheck, SoftIconButton, SoftSurface, T } from './soft';
+import { Icon, type IconName, Meter, SoftCheck, SoftIconButton, SoftSurface, T } from './soft';
 import { useTheme } from './theme';
 
 export const errorText = (error: unknown) => (error instanceof ApiException ? error.message : 'Something went wrong. Try again.');
@@ -97,7 +98,7 @@ export function LegalChecks(p: { terms: boolean; privacy: boolean; onTerms: (v: 
 /** Header title that shows the active workspace and opens the switcher. */
 export function WorkspaceTitle() {
   const session = useSession();
-  const { pick, prompt, toast } = useOverlay();
+  const { pick, prompt, toast, confirm } = useOverlay();
   const name = session.activeWorkspace?.name ?? 'Workspace';
 
   const showSwitcher = async () => {
@@ -111,13 +112,26 @@ export function WorkspaceTitle() {
           icon: (w.id === active ? 'check-circle' : 'radio-button-unchecked') as IconName,
           active: w.id === active,
         })),
-        { key: '', label: 'New workspace', icon: 'add' },
+        { key: ':new', label: 'New workspace', icon: 'add' },
+        { key: ':rename', label: `Rename "${name}"`, icon: 'drive-file-rename-outline' },
+        ...(session.workspaces.length > 1 ? [{ key: ':delete', label: `Delete "${name}"`, icon: 'delete-outline' as IconName }] : []),
       ],
     });
     try {
-      if (choice === '') {
+      if (choice === ':new') {
         const newName = await prompt({ title: 'New workspace', label: 'Name', maxLength: 60, action: 'Create' });
         if (newName) await session.createWorkspace(newName);
+      } else if (choice === ':rename') {
+        const newName = await prompt({ title: 'Rename workspace', label: 'Name', initial: name, maxLength: 60, action: 'Rename' });
+        if (newName && newName !== name) await session.renameWorkspace(newName);
+      } else if (choice === ':delete') {
+        const ok = await confirm({
+          title: 'Delete workspace?',
+          message: `"${name}" and every note and folder in it will be deleted. This cannot be undone.`,
+          action: 'Delete workspace',
+          destructive: true,
+        });
+        if (ok) await session.deleteWorkspace();
       } else if (choice && choice !== active) {
         await session.selectWorkspace(session.workspaces.find((w) => w.id === choice)!);
       }
@@ -134,7 +148,10 @@ export function WorkspaceTitle() {
   );
 }
 
-export function NoteCard({ note, onPress }: { note: Note; onPress: () => void }) {
+export type CardAction = { name: string; label: string; run: () => void };
+
+/** A note in a list: pin mark, title, date, two lines of text, checklist progress, and where it lives. */
+export function NoteCard({ note, onPress, onLongPress, actions }: { note: Note; onPress: () => void; onLongPress?: () => void; actions?: CardAction[] }) {
   const session = useSession();
   const t = useTheme();
   const folder = session.folders.find((f) => f.id === note.folderId);
@@ -142,13 +159,28 @@ export function NoteCard({ note, onPress }: { note: Note; onPress: () => void })
   const where = [folder?.name, shared ? `Shared by ${note.ownerName} · ${canEdit(note) ? 'Can edit' : 'Can view'}` : null]
     .filter(Boolean)
     .join('  ·  ');
+  const preview = previewText(note.content);
+  const { done, total } = progress(note.content);
   return (
-    <SoftSurface onPress={onPress} style={styles.card}>
+    <SoftSurface onPress={onPress} onLongPress={onLongPress} actions={actions} style={styles.card}>
       <View style={styles.cardTop}>
+        {note.pinned ? (
+          <View accessibilityLabel="Pinned" accessible>
+            <Icon name="push-pin" size={16} color={t.pin} />
+          </View>
+        ) : null}
         <T variant="title" numberOfLines={1} style={styles.flex}>{note.title || 'Untitled'}</T>
-        <T variant="small" muted>{formatDate(note.updatedAt)}</T>
+        <T variant="small" muted>{formatDate(note.deletedAt ?? note.updatedAt)}</T>
       </View>
-      {note.content.trim() ? <T numberOfLines={2} style={styles.cardBody}>{note.content.trim()}</T> : null}
+      {preview ? <T numberOfLines={2} style={styles.cardBody}>{preview}</T> : null}
+      {total > 0 ? (
+        <View style={styles.cardProgress} accessible accessibilityLabel={`Checklist, ${done} of ${total} done`}>
+          <View style={styles.flex}>
+            <Meter value={done / total} />
+          </View>
+          <T variant="small" muted style={styles.tabular}>{done}/{total}</T>
+        </View>
+      ) : null}
       {where ? (
         <View style={styles.cardWhere}>
           <Icon name={shared ? 'group' : 'folder-open'} size={16} color={t.muted} />
@@ -173,7 +205,9 @@ const styles = StyleSheet.create({
   legalRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   workspace: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48, paddingHorizontal: 8, maxWidth: '100%' },
   card: { padding: 16 },
-  cardTop: { flexDirection: 'row', alignItems: 'baseline', gap: 12 },
+  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  cardProgress: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 },
+  tabular: { fontVariant: ['tabular-nums'] },
   cardBody: { marginTop: 4 },
   cardWhere: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 },
 });

@@ -40,6 +40,32 @@
         {
           "enforceContrast": false
         }
+      ],
+      "expo-sharing",
+      "expo-font",
+      [
+        "expo-quick-actions",
+        {
+          "androidIcons": {
+            "shortcut_new": {
+              "foregroundImage": "./assets/shortcut-new.png",
+              "backgroundColor": "#303946"
+            },
+            "shortcut_search": {
+              "foregroundImage": "./assets/shortcut-search.png",
+              "backgroundColor": "#303946"
+            }
+          }
+        }
+      ],
+      [
+        "expo-share-intent",
+        {
+          "androidIntentFilters": [
+            "text/*"
+          ],
+          "disableIOS": true
+        }
       ]
     ],
     "experiments": {

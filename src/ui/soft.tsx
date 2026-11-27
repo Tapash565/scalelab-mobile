@@ -13,7 +13,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import { useTheme } from './theme';
+import { fonts, useTheme } from './theme';
 
 export type IconName = ComponentProps<typeof MaterialIcons>['name'];
 
@@ -24,13 +24,15 @@ export function Icon({ name, size = 24, color }: { name: IconName; size?: number
 }
 
 const type = StyleSheet.create({
-  body: { fontSize: 14, lineHeight: 20 },
-  bodyLarge: { fontSize: 16, lineHeight: 24 },
-  small: { fontSize: 12, lineHeight: 16 },
-  label: { fontSize: 14, fontWeight: '500' },
-  title: { fontSize: 16, fontWeight: '600' },
-  titleLarge: { fontSize: 22 },
-  headline: { fontSize: 28, fontWeight: '700' },
+  body: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 },
+  bodyLarge: { fontFamily: fonts.regular, fontSize: 16, lineHeight: 24 },
+  small: { fontFamily: fonts.regular, fontSize: 12, lineHeight: 16 },
+  label: { fontFamily: fonts.medium, fontSize: 14, lineHeight: 20 },
+  title: { fontFamily: fonts.semibold, fontSize: 16, lineHeight: 22, letterSpacing: -0.1 },
+  titleLarge: { fontFamily: fonts.semibold, fontSize: 22, lineHeight: 28, letterSpacing: -0.3 },
+  headline: { fontFamily: fonts.bold, fontSize: 30, lineHeight: 36, letterSpacing: -0.6 },
+  /** Big numbers on stat tiles. */
+  display: { fontFamily: fonts.bold, fontSize: 28, lineHeight: 34, letterSpacing: -0.5, fontVariant: ['tabular-nums'] },
 });
 
 /** Text in the theme's color. */
@@ -60,6 +62,9 @@ type SurfaceProps = {
   selected?: boolean;
   checked?: boolean;
   disabled?: boolean;
+  onLongPress?: () => void;
+  /** Named actions for screen readers, mirroring swipe and long-press actions. */
+  actions?: { name: string; label: string; run: () => void }[];
 };
 
 /** A soft surface. Raised by default and pressed in while held when `onPress` is set. */
@@ -87,6 +92,9 @@ export function SoftSurface(p: SurfaceProps) {
   return (
     <Pressable
       onPress={p.onPress}
+      onLongPress={p.onLongPress}
+      accessibilityActions={p.actions?.map(({ name, label }) => ({ name, label }))}
+      onAccessibilityAction={(e) => p.actions?.find((a) => a.name === e.nativeEvent.actionName)?.run()}
       disabled={p.disabled}
       accessibilityRole={p.role ?? 'button'}
       accessibilityLabel={p.label}
@@ -142,13 +150,36 @@ export function SoftField({
 }
 
 /** Square soft icon button, 48dp. Dimmed when `onPress` is missing. `flat` for headers. */
-export function SoftIconButton({ icon, label, onPress, flat }: { icon: IconName; label: string; onPress?: () => void; flat?: boolean }) {
+export function SoftIconButton({
+  icon,
+  label,
+  onPress,
+  flat,
+  color,
+  badge = 0,
+}: {
+  icon: IconName;
+  label: string;
+  onPress?: () => void;
+  flat?: boolean;
+  color?: string;
+  /** Unread count drawn over the corner. */
+  badge?: number;
+}) {
   const t = useTheme();
   return (
     <View style={{ opacity: onPress ? 1 : 0.45 }}>
-      <SoftSurface onPress={onPress ?? (() => {})} disabled={!onPress} flat={flat} radius={14} label={label} style={styles.iconButton}>
-        <Icon name={icon} color={t.muted} />
+      <SoftSurface
+        onPress={onPress ?? (() => {})}
+        disabled={!onPress}
+        flat={flat}
+        radius={14}
+        label={badge > 0 ? `${label}, ${badge} unread` : label}
+        style={styles.iconButton}
+      >
+        <Icon name={icon} color={color ?? t.muted} />
       </SoftSurface>
+      <Badge count={badge} />
     </View>
   );
 }
@@ -179,7 +210,7 @@ export function SoftButton({
         label={label}
         style={[styles.button, { minHeight: compact ? 44 : 52, paddingHorizontal: compact ? 16 : 20 }]}
       >
-        {busy ? <ActivityIndicator color={color} /> : <T variant="label" style={{ color, fontWeight: '600' }}>{label}</T>}
+        {busy ? <ActivityIndicator color={color} /> : <T variant="label" style={{ color, fontFamily: fonts.semibold }}>{label}</T>}
       </SoftSurface>
     </View>
   );
@@ -259,6 +290,27 @@ export function SheetRow({ icon, label, active, onPress }: { icon: IconName; lab
   );
 }
 
+/** Unread count over the corner of an icon button. Hidden at zero. */
+export function Badge({ count }: { count: number }) {
+  const t = useTheme();
+  if (count <= 0) return null;
+  return (
+    <View pointerEvents="none" style={[styles.badge, { backgroundColor: t.error, borderColor: t.surface }]}>
+      <Text style={[styles.badgeText, { color: t.surface }]} maxFontSizeMultiplier={1.2}>{count > 99 ? '99+' : count}</Text>
+    </View>
+  );
+}
+
+/** A thin pressed-in track with a filled share, 0 to 1. */
+export function Meter({ value, color }: { value: number; color?: string }) {
+  const t = useTheme();
+  return (
+    <View style={[styles.meter, { backgroundColor: t.chipActive, boxShadow: t.inset }]}>
+      <View style={[styles.meterFill, { width: `${Math.round(Math.min(1, Math.max(0, value)) * 100)}%`, backgroundColor: color ?? t.success }]} />
+    </View>
+  );
+}
+
 /** Stands in for a note card while the first page loads. */
 export function Skeleton() {
   const t = useTheme();
@@ -287,7 +339,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   fieldLabel: { marginBottom: 6, marginLeft: 4 },
   fieldRow: { flexDirection: 'row', alignItems: 'center' },
-  input: { flex: 1, fontSize: 16, paddingHorizontal: 16, paddingVertical: 14, minHeight: 50 },
+  input: { flex: 1, fontFamily: fonts.regular, fontSize: 16, paddingHorizontal: 16, paddingVertical: 14, minHeight: 50 },
   fieldNote: { marginTop: 6, marginLeft: 4 },
   iconButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   button: { alignItems: 'center', justifyContent: 'center' },
@@ -299,4 +351,8 @@ const styles = StyleSheet.create({
   checkBox: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
   sheetRow: { minHeight: 52, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 8 },
   skeleton: { padding: 16, gap: 10 },
+  badge: { position: 'absolute', top: 4, right: 2, minWidth: 20, height: 20, borderRadius: 10, borderWidth: 2, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
+  badgeText: { fontFamily: fonts.bold, fontSize: 10, lineHeight: 12, fontVariant: ['tabular-nums'] },
+  meter: { height: 6, borderRadius: 3, overflow: 'hidden' },
+  meterFill: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 3 },
 });

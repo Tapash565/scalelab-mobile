@@ -1,7 +1,8 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { unlock } from '@/lib/prefs';
 import { session, useSession } from '@/lib/store';
 
 import { errorText, LegalChecks, MessageBody, validateEmail, validatePassword } from './common';
@@ -18,6 +19,22 @@ export function SplashScreen() {
       <T variant="headline" style={styles.brand}>ScaleLab</T>
       <ActivityIndicator size="large" color={t.primary} accessibilityLabel="Connecting" />
       <T muted style={styles.splashText}>Connecting. The first load after a quiet spell can take up to a minute.</T>
+    </View>
+  );
+}
+
+/** Covers the app while it is locked. Asks for the fingerprint as soon as it shows. */
+export function LockScreen() {
+  const t = useTheme();
+  useEffect(() => {
+    unlock().catch(() => {});
+  }, []);
+  return (
+    <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, styles.center, { backgroundColor: t.background }]}>
+      <AppMark size={88} />
+      <T variant="headline" style={styles.brand}>ScaleLab is locked</T>
+      <T muted style={styles.splashText}>Unlock with your fingerprint, face or screen lock.</T>
+      <SoftButton label="Unlock" onPress={() => unlock().catch(() => {})} />
     </View>
   );
 }

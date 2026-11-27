@@ -16,6 +16,9 @@ const light = {
   text: '#202630',
   muted: '#5B6471',
   error: '#A94444',
+  /** Status colors from the web's tokens, for icons and marks (3:1 on the surface), not body text. */
+  success: '#39845D',
+  pin: '#9B7130',
   raised: '4px 4px 9px rgba(163,174,190,0.38), -4px -4px 9px rgba(255,255,255,0.88)',
   inset: 'inset 2px 2px 5px rgba(163,174,190,0.34), inset -2px -2px 5px rgba(255,255,255,0.9)',
   pressed: 'inset 3px 3px 6px rgba(151,163,180,0.4), inset -3px -3px 6px rgba(255,255,255,0.92)',
@@ -38,6 +41,8 @@ const dark: Theme = {
   text: '#E4E4E2',
   muted: '#A3A3A0',
   error: '#DF9292',
+  success: '#86C29F',
+  pin: '#D8B26E',
   raised: '4px 4px 8px rgba(0,0,0,0.28), -3px -3px 6px rgba(255,255,255,0.02)',
   inset: 'inset 2px 2px 5px rgba(0,0,0,0.26), inset -2px -2px 5px rgba(255,255,255,0.016)',
   pressed: 'inset 2px 2px 5px rgba(0,0,0,0.32), inset -2px -2px 5px rgba(255,255,255,0.02)',
@@ -45,5 +50,13 @@ const dark: Theme = {
   pill: '2px 2px 6px rgba(0,0,0,0.2), -2px -2px 6px rgba(255,255,255,0.016)',
   navShadow: '0px -3px 10px rgba(0,0,0,0.28)',
 };
+
+/** Inter, loaded in the root layout. Set weight through the family: `fontWeight` would fall back to Roboto on Android. */
+export const fonts = {
+  regular: 'Inter_400Regular',
+  medium: 'Inter_500Medium',
+  semibold: 'Inter_600SemiBold',
+  bold: 'Inter_700Bold',
+} as const;
 
 export const useTheme = () => (useColorScheme() === 'dark' ? dark : light);
