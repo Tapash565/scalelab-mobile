@@ -68,6 +68,8 @@ The web app's "Get the Android app" button links to `releases/latest/download/sc
 
 To build without publishing, run the workflow by hand. Both files are saved as run artifacts.
 
+Installed Android release builds check the latest release on launch (`src/lib/update.ts`). When it's newer than the app's `version`, an alert offers to download `scalelab.apk`, and Android's installer updates the app in place.
+
 The release key lives outside the repo, as `scalelab-release.jks` with its passwords in `scalelab-release.properties` (both in `~/.android/`). Back both up. The workflow gets them from the `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` secrets, and it fails if the APK's certificate isn't the release certificate (`CERT_SHA256`). A different key means installed copies can't update.
 
 ## Before a store release

@@ -5,12 +5,15 @@ import { router, Stack } from 'expo-router';
 import { NavigationBar } from 'expo-navigation-bar';
 import { useShareIntent } from 'expo-share-intent';
 import { StatusBar } from 'expo-status-bar';
+import Constants from 'expo-constants';
 import { useEffect, useRef, useState } from 'react';
+import { Alert, Linking, Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { usePrefs } from '@/lib/prefs';
 import { openSharedText, useSession } from '@/lib/store';
+import { apkUrl, findUpdate } from '@/lib/update';
 import { AuthScreen, LegalScreen, LockScreen, OfflineScreen, SplashScreen } from '@/ui/gates';
 import { OverlayProvider } from '@/ui/overlay';
 import { useTheme } from '@/ui/theme';
@@ -41,6 +44,20 @@ export default function RootLayout() {
   useEffect(() => {
     QuickActions.setItems(ready ? shortcuts : []).catch(() => {});
   }, [ready]);
+
+  // Android release builds ask once per launch whether a newer APK is out; the system installer does the update.
+  // ponytail: asks again on every launch after "Later"; remember the skipped version if that nags.
+  useEffect(() => {
+    const current = Constants.expoConfig?.version;
+    if (__DEV__ || Platform.OS !== 'android' || !current) return;
+    void findUpdate(current).then((version) => {
+      if (!version) return;
+      Alert.alert('Update available', `ScaleLab ${version} is ready to download. You have ${current}.`, [
+        { text: 'Later', style: 'cancel' },
+        { text: 'Download', onPress: () => void Linking.openURL(apkUrl).catch(() => {}) },
+      ]);
+    });
+  }, []);
 
   useEffect(() => {
     const href = pending.current;
