@@ -62,11 +62,16 @@ jobs:
 
       # The generated gradle.properties gives Gradle 512 MB of Metaspace, and the Kotlin daemon copies that. Since
       # expo-updates (1.0.4) the Kotlin daemon runs out ("OutOfMemoryError: Metaspace") and the build hangs until the
-      # timeout. The runner has 16 GB; a later line in gradle.properties wins.
+      # timeout. The runner has 16 GB; a later line in gradle.properties wins. The file has no final newline, so start
+      # with one: otherwise the first line glues onto expo.inlineModules.watchedDirectories and node fails to parse it.
       - name: Give Gradle and Kotlin more memory
         run: |
-          echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g" >> android/gradle.properties
-          echo "kotlin.daemon.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g" >> android/gradle.properties
+          {
+            echo
+            echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
+            echo "kotlin.daemon.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g"
+          } >> android/gradle.properties
+          tail -4 android/gradle.properties
 
       - name: Build
         working-directory: android
