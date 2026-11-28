@@ -59,4 +59,5 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           # Through env, not ${{ }} in the script: a commit message is untrusted text.
           MESSAGE: ${{ github.event.head_commit.message || 'Manual update' }}
-        run: npx eas-cli update --channel production --message "${MESSAGE%%$'\n'*}" --non-interactive
+        # Android only: "all" includes web, which needs react-native-web, and the iOS build is only a simulator demo.
+        run: npx eas-cli update --channel production --platform android --message "${MESSAGE%%$'\n'*}" --non-interactive
