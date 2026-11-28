@@ -1,0 +1,110 @@
+name: Android release
+
+# Push a tag vX.Y.Z that matches "version" in app.json to build, sign and publish scalelab.apk as a GitHub release.
+# Run by hand (Actions > Android release > Run workflow) to build and sign without publishing; the APK is kept as a run artifact.
+# The web app's download button links to releases/latest/download/scalelab.apk in this repo.
+#
+# Secrets: ANDROID_KEYSTORE_BASE64 (base64 of the release keystore, alias "scalelab")
+#          ANDROID_KEYSTORE_PASSWORD (its store and key password)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      EXPO_PUBLIC_API_URL: https://scalelab-api.onrender.com
+      EXPO_PUBLIC_WEB_URL: https://scalelab-eta.vercel.app
+      NODE_ENV: production
+      # SHA-256 of the release signing certificate. Every release must carry it, or installed copies cannot update.
+      CERT_SHA256: 04c62e369ef797b04b9c2d6944d7098a5083309c35a976cb4e870304371dc47a
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - run: npm ci
+
+      - name: Check the tag matches app.json
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(node -p "require('./app.json').expo.version")
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::Tag $GITHUB_REF_NAME does not match app.json version $version"; exit 1; }
+
+      # 1.2.3 -> 10203, so each release has a higher versionCode than the last and installs as an update.
+      - name: Set versionCode from the version
+        run: |
+          node -e '
+            const fs = require("fs");
+            const app = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            const [major, minor, patch] = app.expo.version.split(".").map(Number);
+            app.expo.android.versionCode = major * 10000 + minor * 100 + patch;
+            fs.writeFileSync("app.json", JSON.stringify(app, null, 2));
+            console.log("versionCode", app.expo.android.versionCode);
+          '
+
+      - run: npx expo prebuild --platform android --no-install
+
+      - name: Build
+        working-directory: android
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+
+      # The generated build.gradle signs release builds with the public template debug key, so re-sign with the release key.
+      - name: Sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          keystore="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          "$apksigner" sign --ks "$keystore" --ks-key-alias scalelab --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+            --out scalelab.apk android/app/build/outputs/apk/release/app-release.apk
+          "$apksigner" verify --print-certs scalelab.apk | grep -q "SHA-256 digest: $CERT_SHA256" \
+            || { echo "::error::scalelab.apk is not signed with the release certificate"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scalelab-apk
+          path: scalelab.apk
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sum=$(sha256sum scalelab.apk | cut -d' ' -f1)
+          fingerprint=$(echo "$CERT_SHA256" | tr a-f A-F | sed 's/../&:/g; s/:$//')
+          cat > notes.md <<EOF
+          The ScaleLab Android app. It uses the same account as $EXPO_PUBLIC_WEB_URL.
+
+          **Install:** download \`scalelab.apk\` on your phone and open it. Android asks you to allow installs from your browser the first time.
+
+          - Requires Android 7.0 (API 24) or newer, on 64-bit or 32-bit ARM phones.
+          - The server sleeps when idle, so the first launch after a quiet spell can take up to a minute.
+
+          **Verify the download**
+
+          - APK SHA-256: \`$sum\`
+          - Signing certificate SHA-256: \`$fingerprint\`
+          EOF
+          gh release create "$GITHUB_REF_NAME" scalelab.apk --title "ScaleLab for Android ${GITHUB_REF_NAME#v}" --notes-file notes.md --latest
