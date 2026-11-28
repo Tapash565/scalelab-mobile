@@ -1,0 +1,156 @@
+name: Release
+
+# Push a tag vX.Y.Z that matches "version" in app.json to build both apps and publish a GitHub release with:
+#   scalelab.apk                 signed Android app (the web app's download button links to releases/latest/download/scalelab.apk)
+#   scalelab-ios-simulator.zip   unsigned iOS Simulator build; it does not install on iPhones (that needs an Apple Developer account)
+# Run by hand (Actions > Release > Run workflow) to build without publishing; the files are kept as run artifacts.
+#
+# Secrets: ANDROID_KEYSTORE_BASE64 (base64 of the release keystore, alias "scalelab")
+#          ANDROID_KEYSTORE_PASSWORD (its store and key password)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  EXPO_PUBLIC_API_URL: https://scalelab-api.onrender.com
+  EXPO_PUBLIC_WEB_URL: https://scalelab-eta.vercel.app
+  NODE_ENV: production
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # SHA-256 of the release signing certificate. Every release must carry it, or installed copies cannot update.
+      CERT_SHA256: 04c62e369ef797b04b9c2d6944d7098a5083309c35a976cb4e870304371dc47a
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - run: npm ci
+
+      # 1.2.3 -> 10203, so each release has a higher versionCode than the last and installs as an update.
+      - name: Set versionCode from the version
+        run: |
+          node -e '
+            const fs = require("fs");
+            const app = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            const [major, minor, patch] = app.expo.version.split(".").map(Number);
+            app.expo.android.versionCode = major * 10000 + minor * 100 + patch;
+            fs.writeFileSync("app.json", JSON.stringify(app, null, 2));
+            console.log("versionCode", app.expo.android.versionCode);
+          '
+
+      - run: npx expo prebuild --platform android --no-install
+
+      - name: Build
+        working-directory: android
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+
+      # The generated build.gradle signs release builds with the public template debug key, so re-sign with the release key.
+      - name: Sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          keystore="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          "$apksigner" sign --ks "$keystore" --ks-key-alias scalelab --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+            --out scalelab.apk android/app/build/outputs/apk/release/app-release.apk
+          "$apksigner" verify --print-certs scalelab.apk | grep -q "SHA-256 digest: $CERT_SHA256" \
+            || { echo "::error::scalelab.apk is not signed with the release certificate"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scalelab-apk
+          path: scalelab.apk
+
+  ios-simulator:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      # Without --no-install, prebuild also runs pod install.
+      - run: npx expo prebuild --platform ios
+
+      - name: Build
+        run: |
+          xcodebuild -quiet -workspace ios/ScaleLab.xcworkspace -scheme ScaleLab -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO
+          ditto -c -k --keepParent ios/build/Build/Products/Release-iphonesimulator/ScaleLab.app scalelab-ios-simulator.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scalelab-ios-simulator
+          path: scalelab-ios-simulator.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [android, ios-simulator]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches app.json
+        run: |
+          version=$(node -p "require('./app.json').expo.version")
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::Tag $GITHUB_REF_NAME does not match app.json version $version"; exit 1; }
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release
+        run: |
+          sum=$(sha256sum dist/scalelab.apk | cut -d' ' -f1)
+          ios_sum=$(sha256sum dist/scalelab-ios-simulator.zip | cut -d' ' -f1)
+          cat > notes.md <<EOF
+          The ScaleLab mobile app. It uses the same account as $EXPO_PUBLIC_WEB_URL.
+
+          **Android:** download \`scalelab.apk\` on your phone and open it. Android asks you to allow installs from your browser the first time.
+
+          - Requires Android 7.0 (API 24) or newer, on 64-bit or 32-bit ARM phones.
+          - The server sleeps when idle, so the first launch after a quiet spell can take up to a minute.
+
+          **iOS Simulator:** \`scalelab-ios-simulator.zip\` is an unsigned build for Xcode's iOS Simulator. Unzip it, then run \`xcrun simctl install booted ScaleLab.app\` (or drag the app onto a running simulator). It does not install on iPhones.
+
+          **Verify the downloads**
+
+          - \`scalelab.apk\` SHA-256: \`$sum\`
+          - Android signing certificate SHA-256: \`04:C6:2E:36:9E:F7:97:B0:4B:9C:2D:69:44:D7:09:8A:50:83:30:9C:35:A9:76:CB:4E:87:03:04:37:1D:C4:7A\`
+          - \`scalelab-ios-simulator.zip\` SHA-256: \`$ios_sum\`
+          EOF
+          gh release create "$GITHUB_REF_NAME" dist/scalelab.apk dist/scalelab-ios-simulator.zip \
+            --title "ScaleLab ${GITHUB_REF_NAME#v}" --notes-file notes.md --latest
