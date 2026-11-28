@@ -109,7 +109,7 @@ export default function ProfileScreen() {
   return (
     <SafeAreaView edges={['top']} style={styles.fill}>
       <Header title="Profile" />
-      <ScrollView contentContainerStyle={styles.page}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.page}>
         <View style={styles.who}>
           <SoftSurface radius={30} style={styles.avatar}>
             <T variant="titleLarge">{[...name][0]?.toUpperCase()}</T>
@@ -132,7 +132,7 @@ export default function ProfileScreen() {
             ) : (
               <>
                 <View style={styles.streak} accessible accessibilityLabel={streak ? `${streak} day streak` : 'No streak yet'}>
-                  <SoftSurface inset radius={14} style={styles.streakIcon}>
+                  <SoftSurface inset radius={18} style={styles.streakIcon}>
                     <Icon name="local-fire-department" color={streak ? t.pin : t.muted} />
                   </SoftSurface>
                   <View style={styles.fill}>
@@ -230,7 +230,7 @@ export default function ProfileScreen() {
 /** A hero number with its label. */
 function Tile({ label, value }: { label: string; value: number }) {
   return (
-    <SoftSurface inset radius={16} style={styles.tile}>
+    <SoftSurface inset radius={20} style={styles.tile}>
       <View accessible accessibilityLabel={`${label}: ${value}`}>
         <T variant="display">{value.toLocaleString()}</T>
         <T variant="small" muted>{label}</T>
@@ -243,7 +243,7 @@ function Section({ label, children }: { label: string; children: ReactNode }) {
   return (
     <View>
       <T variant="label" muted accessibilityRole="header" style={styles.sectionLabel}>{label}</T>
-      <SoftSurface radius={20}>{children}</SoftSurface>
+      <SoftSurface radius={26}>{children}</SoftSurface>
     </View>
   );
 }
@@ -267,7 +267,7 @@ function Row(p: { icon: IconName; title: string; subtitle?: ReactNode; trailing?
     </>
   );
   return p.onPress ? (
-    <SoftSurface flat radius={20} style={styles.row} onPress={p.onPress} label={p.title}>
+    <SoftSurface flat radius={26} style={styles.row} onPress={p.onPress} label={p.title}>
       {content}
     </SoftSurface>
   ) : (

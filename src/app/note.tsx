@@ -1,5 +1,4 @@
 import * as Clipboard from 'expo-clipboard';
-import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import { usePreventRemove } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -7,7 +6,7 @@ import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollVie
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ApiException, canEdit, isShared, type Note, type Permission, type Share } from '@/lib/api';
-import { continueList, parseLines, progress, toggleChecklistLine, toggleItem } from '@/lib/checklist';
+import { type Block, blocks, kindOf, parseLines, progress, replaceLines, splitItem, toggleItem, toggleLine } from '@/lib/checklist';
 import { openedNote, session, takeIncoming, useSession } from '@/lib/store';
 import { Banner, errorText, Header } from '@/ui/common';
 import { useNoteActions } from '@/ui/note-actions';
@@ -59,8 +58,12 @@ export default function NoteEditor() {
   const [mode, setMode] = useState<'edit' | 'read'>(() => (!editable || (note && progress(note.content).total > 0) ? 'read' : 'edit'));
   const [leaving, setLeaving] = useState(false);
   const [sharing, setSharing] = useState(false);
-  const body = useRef<TextInput>(null);
-  const cursor = useRef(0);
+  /** The body's fields by block key. */
+  const inputs = useRef(new Map<string, TextInput>());
+  /** The body's last cursor: the block (by its first line) and how far into its text. Null once the title has focus. */
+  const cursor = useRef<{ start: number; offset: number } | null>(null);
+  /** Where to put the cursor after the next render, once a split or toggle has made the field it needs. */
+  const focusNext = useRef<{ line: number; col: number } | null>(null);
 
   const dirty = title !== saved.title || content !== saved.content || folderId !== saved.folderId;
   const latest = useRef({ title, content, folderId, saved, dirty });
@@ -246,27 +249,77 @@ export default function NoteEditor() {
     setFolderId(key || null);
   };
 
-  const editContent = (next: string) => {
+  // The body is one field per checklist item or bullet and one per run of plain lines; `content` stays the `- [ ] ` / `- ` text the web reads.
+  const list = blocks(content);
+  const blockKey = (b: Block) => `${b.kind}${b.start}`;
+
+  /** Puts the cursor `col` characters into line `line`, in whichever field draws it. */
+  const focusAt = (line: number, col: number) => {
+    const b = list.findLast((x) => x.start <= line);
+    if (!b) return;
+    const input = inputs.current.get(blockKey(b));
+    const at = b.kind !== 'text' ? col : b.text.split('\n').slice(0, line - b.start).reduce((n, l) => n + l.length + 1, 0) + col;
+    input?.focus();
+    requestAnimationFrame(() => input?.setSelection(at, at));
+  };
+  useEffect(() => {
+    const f = focusNext.current;
+    if (!f) return;
+    focusNext.current = null;
+    focusAt(f.line, f.col);
+  });
+
+  const edit = (next: string, focus?: { line: number; col: number }) => {
     touch();
-    const continued = continueList(content, next);
-    if (!continued) return setContent(next);
-    setContent(continued.content);
-    requestAnimationFrame(() => body.current?.setSelection(continued.cursor, continued.cursor));
+    focusNext.current = focus ?? null;
+    setContent(next);
   };
 
+  /** Typing in a block. When typing changes what line `line` is (`- ` makes a bullet, `- [ ] ` an item), its field is replaced, so the cursor follows it. */
+  const editLine = (next: string, line: number, was: Block['kind']) => {
+    const now = parseLines(next)[line];
+    edit(next, now && kindOf(now) !== was ? { line, col: 0 } : undefined);
+  };
+
+  /** Typing in a run of plain lines: the line that changed is the first one that differs. */
+  const typeText = (b: Extract<Block, { kind: 'text' }>, v: string) => {
+    const old = b.text.split('\n');
+    const now = v.split('\n');
+    let i = 0;
+    while (i < now.length && old[i] === now[i]) i++;
+    editLine(replaceLines(content, b.start, old.length, v), b.start + i, 'text');
+  };
+
+  /** The checklist button: turns the cursor's line into an item or back. Without a cursor in the body, adds an item at the end. */
   const toggleChecklist = () => {
-    const next = toggleChecklistLine(content, cursor.current);
-    touch();
-    setContent(next.content);
-    Haptics.selectionAsync();
-    requestAnimationFrame(() => {
-      body.current?.focus();
-      body.current?.setSelection(next.cursor, next.cursor);
-    });
+    const c = cursor.current;
+    const b = c && list.find((x) => x.start === c.start);
+    if (!c || !b) {
+      const base = !content || content.endsWith('\n') ? content : `${content}\n`;
+      return edit(`${base}- [ ] `, { line: base.split('\n').length - 1, col: 0 });
+    }
+    const before = b.text.slice(0, c.offset);
+    const line = b.kind !== 'text' ? b.start : b.start + before.split('\n').length - 1;
+    const col = b.kind !== 'text' ? c.offset : c.offset - before.lastIndexOf('\n') - 1;
+    // An item turning back into text keeps its indentation, which pushes the cursor right. A bullet keeps its text as an item.
+    const indent = b.kind === 'item' ? b.marker.length - 6 : 0;
+    edit(toggleLine(content, line), { line, col: col + indent });
+  };
+
+  /** Enter in an item or bullet starts the next one from the cursor; Enter in an empty one ends the list. */
+  const enterItem = (b: Exclude<Block, { kind: 'text' }>) => {
+    const col = cursor.current?.start === b.start ? cursor.current.offset : b.text.length;
+    edit(splitItem(content, b.start, col), { line: b.text.trim() ? b.start + 1 : b.start, col: 0 });
+  };
+
+  /** Backspace in an empty item or bullet removes it and goes to the end of the line above. */
+  const backspaceItem = (b: Exclude<Block, { kind: 'text' }>) => {
+    if (b.text) return;
+    if (b.start === 0) return edit(replaceLines(content, 0, 1, ''), { line: 0, col: 0 });
+    edit(replaceLines(content, b.start, 1), { line: b.start - 1, col: parseLines(content)[b.start - 1].text.length });
   };
 
   const tick = (index: number) => {
-    Haptics.selectionAsync();
     touch();
     setContent((c) => toggleItem(c, index));
   };
@@ -334,13 +387,14 @@ export default function NoteEditor() {
         {start && params.draft ? <Banner icon="restore" text="Restored the note you were writing when you were signed out." /> : null}
 
         {mode === 'edit' ? (
-          <View style={styles.page}>
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
             <TextInput
               value={title}
               onChangeText={(v) => {
                 touch();
                 setTitle(v);
               }}
+              onFocus={() => (cursor.current = null)}
               editable={editable}
               maxLength={200}
               placeholder="Title"
@@ -349,38 +403,89 @@ export default function NoteEditor() {
               autoCapitalize="sentences"
               returnKeyType="next"
               submitBehavior="submit"
-              onSubmitEditing={() => body.current?.focus()}
+              onSubmitEditing={() => focusAt(0, 0)}
               style={[styles.title, { color: t.text }]}
             />
-            <TextInput
-              ref={body}
-              value={content}
-              onChangeText={editContent}
-              onSelectionChange={(e) => (cursor.current = e.nativeEvent.selection.start)}
-              editable={editable}
-              multiline
-              placeholder="Start writing"
-              placeholderTextColor={t.muted}
-              accessibilityLabel="Note text"
-              autoCapitalize="sentences"
-              textAlignVertical="top"
-              style={[styles.body, { color: t.text }]}
-            />
-          </View>
+            <View style={styles.blocks}>
+              {list.map((b, i) => {
+                const k = blockKey(b);
+                const ref = (r: TextInput | null) => {
+                  if (r) inputs.current.set(k, r);
+                  else inputs.current.delete(k);
+                };
+                const track = (offset: number) => (cursor.current = { start: b.start, offset });
+                return b.kind === 'text' ? (
+                  <TextInput
+                    key={k}
+                    ref={ref}
+                    value={b.text}
+                    onChangeText={(v) => typeText(b, v)}
+                    onSelectionChange={(e) => track(e.nativeEvent.selection.start)}
+                    editable={editable}
+                    multiline
+                    placeholder={list.length === 1 ? 'Start writing' : undefined}
+                    placeholderTextColor={t.muted}
+                    accessibilityLabel="Note text"
+                    autoCapitalize="sentences"
+                    textAlignVertical="top"
+                    // The last field takes the empty space below, so a tap there lands in it.
+                    style={[styles.body, { color: t.text }, i === list.length - 1 && styles.grow]}
+                  />
+                ) : (
+                  <View key={k} style={b.kind === 'item' ? styles.item : styles.bulletRow}>
+                    {b.kind === 'item' ? (
+                      <Pressable
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: b.check }}
+                        accessibilityLabel={b.text || 'Empty item'}
+                        hitSlop={11}
+                        onPress={() => tick(b.start)}
+                      >
+                        <SoftSurface inset={b.check} radius={10} shadow="pill" style={styles.box}>
+                          {b.check ? <Icon name="check" size={18} color={t.success} /> : null}
+                        </SoftSurface>
+                      </Pressable>
+                    ) : (
+                      <T style={[styles.dot, { color: t.muted }]}>•</T>
+                    )}
+                    <TextInput
+                      ref={ref}
+                      value={b.text}
+                      onChangeText={(v) => editLine(replaceLines(content, b.start, 1, b.marker + v.replace(/\n/g, ' ')), b.start, b.kind)}
+                      onSelectionChange={(e) => track(e.nativeEvent.selection.start)}
+                      onKeyPress={(e) => e.nativeEvent.key === 'Backspace' && backspaceItem(b)}
+                      onSubmitEditing={() => enterItem(b)}
+                      submitBehavior="submit"
+                      multiline
+                      editable={editable}
+                      placeholder={b.kind === 'item' ? 'List item' : 'Bullet'}
+                      placeholderTextColor={t.muted}
+                      accessibilityLabel={b.kind === 'item' ? 'Checklist item' : 'Bullet'}
+                      autoCapitalize="sentences"
+                      style={[styles.itemText, { color: b.kind === 'item' && b.check ? t.muted : t.text }, b.kind === 'item' && b.check && styles.done]}
+                    />
+                  </View>
+                );
+              })}
+            </View>
+          </ScrollView>
         ) : (
-          <ScrollView contentContainerStyle={styles.page}>
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.page}>
             <T selectable style={[styles.title, { color: t.text }]}>{title.trim() || 'Untitled'}</T>
             {total > 0 ? (
               <View style={styles.progress} accessible accessibilityLabel={`${done} of ${total} done`}>
-                <View style={styles.fill}>
-                  <Meter value={done / total} />
-                </View>
+                <Meter value={done / total} size={22} />
                 <T variant="small" muted>{done === total ? 'All done' : `${done} of ${total} done`}</T>
               </View>
             ) : null}
             <View style={styles.lines}>
               {parseLines(content).map((line, i) =>
-                line.check === null ? (
+                line.bullet ? (
+                  <View key={i} style={styles.bulletRow}>
+                    <T style={[styles.dot, { color: t.muted }]}>•</T>
+                    <T selectable style={[styles.readLine, styles.fill]}>{line.text}</T>
+                  </View>
+                ) : line.check === null ? (
                   <T key={i} selectable style={styles.readLine}>{line.text || ' '}</T>
                 ) : (
                   <SoftSurface
@@ -389,11 +494,11 @@ export default function NoteEditor() {
                     role="checkbox"
                     checked={line.check}
                     label={line.text}
-                    radius={12}
+                    radius={16}
                     onPress={editable ? () => tick(i) : undefined}
                     style={styles.item}
                   >
-                    <SoftSurface inset={line.check} radius={8} shadow="pill" style={styles.box}>
+                    <SoftSurface inset={line.check} radius={10} shadow="pill" style={styles.box}>
                       {line.check ? <Icon name="check" size={18} color={t.success} /> : null}
                     </SoftSurface>
                     <T style={[styles.fill, line.check ? { color: t.muted, textDecorationLine: 'line-through' } : undefined]}>{line.text}</T>
@@ -408,7 +513,7 @@ export default function NoteEditor() {
         {editable ? (
           <View style={[styles.toolbar, { borderTopColor: t.border }]}>
             {isOwner && s.folders.length > 0 && folderKnown ? (
-              <SoftSurface flat radius={12} label={`Folder: ${folderName}. Change folder`} onPress={loadingNote ? undefined : pickFolder} style={styles.folder}>
+              <SoftSurface flat radius={16} label={`Folder: ${folderName}. Change folder`} onPress={loadingNote ? undefined : pickFolder} style={styles.folder}>
                 <Icon name="folder-open" size={20} />
                 <T numberOfLines={1} style={styles.shrink}>{folderName}</T>
               </SoftSurface>
@@ -452,7 +557,6 @@ function ShareDialog({ noteId, onClose }: { noteId: string; onClose: () => void 
     setBusy(true);
     try {
       await session.api.shareNote(noteId, value, permission);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       toast(`Shared with ${value}`);
       setWho('');
       load();
@@ -520,9 +624,9 @@ function ShareDialog({ noteId, onClose }: { noteId: string; onClose: () => void 
       ) : people.length === 0 ? (
         <T muted>Only you.</T>
       ) : (
-        <ScrollView style={styles.people}>
+        <ScrollView showsVerticalScrollIndicator={false} style={styles.people}>
           {people.map((p) => (
-            <SoftSurface key={p.userId} flat radius={12} label={`${p.name?.trim() || p.email}, ${permissionLabel(p.permission)}. Change`} onPress={() => change(p)} style={styles.person}>
+            <SoftSurface key={p.userId} flat radius={16} label={`${p.name?.trim() || p.email}, ${permissionLabel(p.permission)}. Change`} onPress={() => change(p)} style={styles.person}>
               <SoftSurface radius={18} shadow="pill" style={styles.avatar}>
                 <T variant="label">{[...(p.name?.trim() || p.email)][0]?.toUpperCase()}</T>
               </SoftSurface>
@@ -546,12 +650,19 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', alignItems: 'center', paddingRight: 4 },
   page: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24 },
   title: { fontFamily: fonts.bold, fontSize: 26, lineHeight: 32, letterSpacing: -0.5, paddingVertical: 4 },
-  body: { flex: 1, fontFamily: fonts.regular, fontSize: 16, lineHeight: 26, marginTop: 12, paddingVertical: 0 },
+  blocks: { flexGrow: 1, marginTop: 12 },
+  grow: { flexGrow: 1 },
+  body: { fontFamily: fonts.regular, fontSize: 16, lineHeight: 26, paddingVertical: 0 },
+  itemText: { flex: 1, fontFamily: fonts.regular, fontSize: 16, lineHeight: 24, paddingVertical: 0 },
+  done: { textDecorationLine: 'line-through' },
   progress: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 12 },
   lines: { marginTop: 12, gap: 2 },
   readLine: { fontSize: 16, lineHeight: 26 },
   item: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, paddingHorizontal: 4 },
   box: { width: 26, height: 26, alignItems: 'center', justifyContent: 'center' },
+  // The dot takes the checkbox's column, so bullet and item text line up.
+  bulletRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingHorizontal: 4, paddingVertical: 2 },
+  dot: { width: 26, textAlign: 'center', fontSize: 18, lineHeight: 24 },
   toolbar: { flexDirection: 'row', alignItems: 'center', gap: 8, borderTopWidth: 1, paddingHorizontal: 12, paddingVertical: 4 },
   folder: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, paddingHorizontal: 12, flexShrink: 1 },
   count: { marginLeft: 'auto', fontVariant: ['tabular-nums'] },

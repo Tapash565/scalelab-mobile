@@ -21,7 +21,7 @@ export function ActivityRow({ item }: { item: Activity }) {
   const { icon, verb } = activityLabel[item.action];
   return (
     <View style={styles.row} accessible accessibilityLabel={`${verb} ${item.noteTitle ?? 'a deleted note'}, ${formatDate(item.createdAt)}`}>
-      <SoftSurface inset radius={12} style={styles.icon}>
+      <SoftSurface inset radius={16} style={styles.icon}>
         <Icon name={icon} size={18} color={t.muted} />
       </SoftSurface>
       <View style={styles.fill}>

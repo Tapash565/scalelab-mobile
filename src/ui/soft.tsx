@@ -1,5 +1,4 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import * as Haptics from 'expo-haptics';
 import { type ComponentProps, type ReactNode, type Ref, useState } from 'react';
 import {
   ActivityIndicator,
@@ -70,7 +69,7 @@ type SurfaceProps = {
 /** A soft surface. Raised by default and pressed in while held when `onPress` is set. */
 export function SoftSurface(p: SurfaceProps) {
   const t = useTheme();
-  const { radius = 18 } = p;
+  const { radius = 24 } = p;
   const look = (held: boolean): ViewStyle[] => {
     const sunk = p.inset || (held && !p.primary);
     const flatNow = p.flat && !sunk;
@@ -81,7 +80,8 @@ export function SoftSurface(p: SurfaceProps) {
         borderColor: flatNow ? 'transparent' : (p.borderColor ?? t.border),
         backgroundColor: p.primary ? t.primary : p.inset ? t.chipActive : flatNow ? 'transparent' : t.surface,
         // A held primary button keeps its fill and drops its shadow: the light inset rim would glow on the accent.
-        boxShadow: sunk ? (held ? t.pressed : t.inset) : flatNow || (p.primary && held) ? undefined : p.primary ? t.primaryShadow : t[p.shadow ?? 'raised'],
+        // No shadow is `[]`, not undefined: Android keeps drawing the old shadow when the prop goes away (a deselected tab kept its pit).
+        boxShadow: sunk ? (held ? t.pressed : t.inset) : flatNow || (p.primary && held) ? [] : p.primary ? t.primaryShadow : t[p.shadow ?? 'raised'],
         transform: [{ translateY: held ? 1 : 0 }], // The web nudges a pressed button down 1px.
       },
       p.ring ? { outlineColor: t.primary, outlineWidth: 2, outlineStyle: 'solid' } : {},
@@ -121,7 +121,7 @@ export function SoftField({
   return (
     <View>
       {label ? <T variant="label" muted style={styles.fieldLabel}>{label}</T> : null}
-      <SoftSurface inset radius={14} borderColor={t.fieldBorder} ring={focused} style={styles.fieldRow}>
+      <SoftSurface inset radius={18} borderColor={t.fieldBorder} ring={focused} style={styles.fieldRow}>
         {left}
         <TextInput
           ref={ref}
@@ -173,7 +173,7 @@ export function SoftIconButton({
         onPress={onPress ?? (() => {})}
         disabled={!onPress}
         flat={flat}
-        radius={14}
+        radius={18}
         label={badge > 0 ? `${label}, ${badge} unread` : label}
         style={styles.iconButton}
       >
@@ -204,7 +204,7 @@ export function SoftButton({
     <View style={{ opacity: onPress ? 1 : 0.5 }}>
       <SoftSurface
         primary={primary}
-        radius={compact ? 12 : 14}
+        radius={compact ? 16 : 18}
         onPress={onPress ?? (() => {})}
         disabled={!onPress}
         label={label}
@@ -236,10 +236,7 @@ export function SoftFab({ icon, label, onPress }: { icon: IconName; label: strin
         radius={28}
         label={label}
         style={styles.fabInner}
-        onPress={() => {
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-          onPress();
-        }}
+        onPress={onPress}
       >
         <Icon name={icon} color={t.onPrimary} />
       </SoftSurface>
@@ -255,12 +252,9 @@ export function SoftChip({ label, selected, onPress, icon }: { label: string; se
       inset={selected}
       flat={!selected}
       selected={selected}
-      radius={12}
+      radius={16}
       style={styles.chip}
-      onPress={() => {
-        Haptics.selectionAsync();
-        onPress();
-      }}
+      onPress={onPress}
     >
       {lead ? <Icon name={lead} size={18} /> : null}
       <T variant="label">{label}</T>
@@ -271,8 +265,8 @@ export function SoftChip({ label, selected, onPress, icon }: { label: string; se
 /** A checkbox row. The box sits raised when off and pressed in with a tick when on. */
 export function SoftCheck({ value, onChange, label }: { value: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
-    <SoftSurface flat role="checkbox" checked={value} label={label} radius={14} style={styles.check} onPress={() => onChange(!value)}>
-      <SoftSurface inset={value} radius={8} shadow="pill" style={styles.checkBox}>
+    <SoftSurface flat role="checkbox" checked={value} label={label} radius={18} style={styles.check} onPress={() => onChange(!value)}>
+      <SoftSurface inset={value} radius={10} shadow="pill" style={styles.checkBox}>
         {value ? <Icon name="check" size={18} /> : null}
       </SoftSurface>
       <T style={styles.flex}>{label}</T>
@@ -283,7 +277,7 @@ export function SoftCheck({ value, onChange, label }: { value: boolean; onChange
 /** A row in a bottom sheet. The active one rests pressed in. */
 export function SheetRow({ icon, label, active, onPress }: { icon: IconName; label: string; active?: boolean; onPress: () => void }) {
   return (
-    <SoftSurface flat={!active} inset={active} selected={active} radius={14} style={styles.sheetRow} onPress={onPress}>
+    <SoftSurface flat={!active} inset={active} selected={active} radius={18} style={styles.sheetRow} onPress={onPress}>
       <Icon name={icon} />
       <T variant="bodyLarge" style={styles.flex}>{label}</T>
     </SoftSurface>
@@ -301,12 +295,34 @@ export function Badge({ count }: { count: number }) {
   );
 }
 
-/** A thin pressed-in track with a filled share, 0 to 1. */
-export function Meter({ value, color }: { value: number; color?: string }) {
+/**
+ * A progress ring, 0 to 1, filled clockwise from the top. No SVG: two colored border sides make a half ring
+ * (each side covers 90°), and each half of the box clips one half ring that turns into view.
+ */
+export function Meter({ value, size = 20 }: { value: number; size?: number }) {
   const t = useTheme();
+  const deg = Math.min(1, Math.max(0, value)) * 360;
+  const ring: ViewStyle = { position: 'absolute', top: 0, width: size, height: size, borderRadius: size / 2, borderWidth: 3 };
+  const arc = (sides: ViewStyle, turn: number): ViewStyle => ({
+    ...ring,
+    borderColor: 'transparent',
+    ...sides,
+    transform: [{ rotate: `${45 + turn}deg` }],
+  });
   return (
-    <View style={[styles.meter, { backgroundColor: t.chipActive, boxShadow: t.inset }]}>
-      <View style={[styles.meterFill, { width: `${Math.round(Math.min(1, Math.max(0, value)) * 100)}%`, backgroundColor: color ?? t.success }]} />
+    <View style={{ width: size, height: size }}>
+      {/* A full track in the fill color hides the hairline seam where the halves meet at 100%. */}
+      <View style={[ring, { left: 0, borderColor: deg >= 360 ? t.success : t.divider }]} />
+      {deg > 0 ? (
+        <View style={[styles.half, { left: size / 2, width: size / 2, height: size }]}>
+          <View style={[arc({ borderLeftColor: t.success, borderBottomColor: t.success }, Math.min(deg, 180)), { left: -size / 2 }]} />
+        </View>
+      ) : null}
+      {deg > 180 ? (
+        <View style={[styles.half, { left: 0, width: size / 2, height: size }]}>
+          <View style={[arc({ borderTopColor: t.success, borderRightColor: t.success }, deg - 180), { left: 0 }]} />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -315,7 +331,7 @@ export function Meter({ value, color }: { value: number; color?: string }) {
 export function Skeleton() {
   const t = useTheme();
   const bar = (width: `${number}%`, height: number) => (
-    <View style={{ width, height, borderRadius: 6, backgroundColor: t.text, opacity: 0.1 }} />
+    <View style={{ width, height, borderRadius: 8, backgroundColor: t.text, opacity: 0.1 }} />
   );
   return (
     <SoftSurface style={styles.skeleton}>
@@ -329,7 +345,7 @@ export function Skeleton() {
 /** The ScaleLab mark: a raised plate with a note icon. */
 export function AppMark({ size = 72 }: { size?: number }) {
   return (
-    <SoftSurface radius={size * 0.3} style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+    <SoftSurface radius={size * 0.36} style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
       <Icon name="sticky-note-2" size={size * 0.5} />
     </SoftSurface>
   );
@@ -353,6 +369,5 @@ const styles = StyleSheet.create({
   skeleton: { padding: 16, gap: 10 },
   badge: { position: 'absolute', top: 4, right: 2, minWidth: 20, height: 20, borderRadius: 10, borderWidth: 2, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
   badgeText: { fontFamily: fonts.bold, fontSize: 10, lineHeight: 12, fontVariant: ['tabular-nums'] },
-  meter: { height: 6, borderRadius: 3, overflow: 'hidden' },
-  meterFill: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 3 },
+  half: { position: 'absolute', top: 0, overflow: 'hidden' },
 });

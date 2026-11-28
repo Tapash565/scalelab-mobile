@@ -71,6 +71,15 @@
     "experiments": {
       "typedRoutes": true
     },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/25370b58-a81e-4f4f-af09-efcc9fc477c6",
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      }
+    },
     "extra": {
       "router": {},
       "expo-navigation-bar": {

@@ -65,7 +65,7 @@ function FormPage({ children }: { children: ReactNode }) {
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: t.background }]}>
       <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
           <View style={styles.column}>{children}</View>
         </ScrollView>
       </KeyboardAvoidingView>

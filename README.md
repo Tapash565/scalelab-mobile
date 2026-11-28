@@ -68,7 +68,15 @@ The web app's "Get the Android app" button links to `releases/latest/download/sc
 
 To build without publishing, run the workflow by hand. Both files are saved as run artifacts.
 
-Installed Android release builds check the latest release on launch (`src/lib/update.ts`). When it's newer than the app's `version`, an alert offers to download `scalelab.apk`, and Android's installer updates the app in place.
+Installed Android release builds check the latest release on launch (`src/lib/update.ts`). When it's newer than the app's `version`, an alert offers to download `scalelab.apk`, and Android's installer updates the app in place. Android always asks the user to confirm an APK install from a sideloaded app, so this step can't be silent.
+
+## Over-the-air updates
+
+JavaScript-only changes don't need an APK. `expo-updates` (EAS Update, channel `production`, set in `app.json`) checks for a new bundle on launch, downloads it in the background and runs it from the next launch. No download or install prompt. Debug builds ignore it and use Metro.
+
+- `.github/workflows/ota.yml` publishes an update on every push to `main` that touches `src/` or `assets/`, or when run by hand. It needs the `EXPO_TOKEN` secret (an expo.dev access token).
+- Updates reach only APKs with the same `"version"` (`runtimeVersion` policy `appVersion`). Anything native (a new dependency, a config plugin, other `app.json` changes) must ship as an APK release with a version bump. The workflow skips publishing for pushes that touch `package.json` or `app.json`.
+- Publishing from a laptop bundles with the local `.env`, which may point at the local API, and a release build refuses a non-`https` URL. Publish from the workflow.
 
 The release key lives outside the repo, as `scalelab-release.jks` with its passwords in `scalelab-release.properties` (both in `~/.android/`). Back both up. The workflow gets them from the `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` secrets, and it fails if the APK's certificate isn't the release certificate (`CERT_SHA256`). A different key means installed copies can't update.
 

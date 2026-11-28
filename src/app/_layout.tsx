@@ -81,7 +81,8 @@ export default function RootLayout() {
         <OverlayProvider>
           <StatusBar style="auto" />
           <NavigationBar style="auto" />
-          {booting ? <SplashScreen /> : null}
+          {/* Mount only once Inter is in: text measured with the fallback font clips its last letter when Inter draws. */}
+          {booting && fontsLoaded ? <SplashScreen /> : null}
           {!booting && status === 'offline' ? <OfflineScreen /> : null}
           {!booting && status === 'signedOut' ? <AuthScreen /> : null}
           {!booting && status === 'needsLegal' ? <LegalScreen /> : null}

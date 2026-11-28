@@ -1,6 +1,6 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, RefreshControl, ScrollView, StyleSheet, type TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, RefreshControl, ScrollView, StyleSheet, type TextInput, View } from 'react-native';
 import { Pressable as GesturePressable } from 'react-native-gesture-handler';
 import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Animated, { LinearTransition } from 'react-native-reanimated';
@@ -47,6 +47,8 @@ export default function NotesScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [retry, setRetry] = useState(0);
   const [pulled, setPulled] = useState(false);
+  /** Ids picked by long-press. Ids that leave the list (a reload, a filter) drop out of `picked` by themselves. */
+  const [selected, setSelected] = useState<string[]>([]);
 
   const folderId = s.folderFilter;
 
@@ -130,15 +132,43 @@ export default function NotesScreen() {
     if (updated) setList((l) => ({ ...l, notes: pinnedFirst(l.notes.map((n) => (n.id === updated.id ? { ...n, pinned: updated.pinned } : n))) }));
   };
 
+  const drop = (ids: string[]) => setList((l) => ({ ...l, notes: l.notes.filter((n) => !ids.includes(n.id)) }));
+
   const trash = async (note: Note) => {
-    if (await actions.trash(note)) setList((l) => ({ ...l, notes: l.notes.filter((n) => n.id !== note.id) }));
+    if (await actions.trash(note)) drop([note.id]);
   };
 
-  const showMenu = async (note: Note) => {
-    const choice = await actions.menu(note);
-    if (choice === 'pin') togglePin(note);
-    else if (choice === 'move') actions.move(note);
-    else if (choice === 'trash') trash(note);
+  const picked = notes.filter((n) => selected.includes(n.id));
+  const selecting = picked.length > 0;
+  const toggleSelected = (id: string) => setSelected((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+  const endSelection = () => setSelected([]);
+
+  // Back leaves selection before it leaves the screen.
+  useFocusEffect(
+    useCallback(() => {
+      if (!selecting) return;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        setSelected([]);
+        return true;
+      });
+      return () => sub.remove();
+    }, [selecting]),
+  );
+
+  const moveSelected = async () => {
+    if (await actions.move(picked)) endSelection();
+  };
+
+  const removeSelectedFromFolder = async () => {
+    const trashed = await actions.removeFromFolder(picked);
+    if (!trashed) return;
+    drop(trashed);
+    endSelection();
+  };
+
+  const trashSelected = async () => {
+    drop(await actions.trashMany(picked));
+    endSelection();
   };
 
   const filtered = query !== '' || folderId != null;
@@ -156,36 +186,56 @@ export default function NotesScreen() {
       <MessageBody
         icon={filtered ? 'search-off' : 'note-add'}
         title={filtered ? 'No matching notes' : 'No notes yet'}
-        body={filtered ? 'Try another search or folder.' : 'Tap + to write your first one. Swipe a note to pin it or move it to the trash.'}
+        body={filtered ? 'Try another search or folder.' : 'Tap + to write your first one. Swipe a note to pin it or trash it, or long-press to select several.'}
       />
     );
   }
 
   return (
     <SafeAreaView edges={['top']} style={styles.fill}>
-      <Header
-        title={<WorkspaceTitle />}
-        right={
-          <View style={styles.headerActions}>
-            <SoftIconButton flat icon="notifications-none" label="Notifications" badge={s.unread} onPress={() => router.push('/notifications')} />
-            <SoftIconButton flat icon="sort" label="Sort notes" onPress={pickSort} />
-          </View>
-        }
-      />
+      {selecting ? (
+        <Header
+          left={<SoftIconButton flat icon="close" label="Cancel selection" onPress={endSelection} />}
+          title={<T variant="titleLarge" accessibilityLiveRegion="polite">{picked.length} selected</T>}
+          right={
+            <View style={styles.headerActions}>
+              {s.folders.length ? <SoftIconButton flat icon="drive-file-move" label="Move to folder" onPress={moveSelected} /> : null}
+              {picked.some((n) => n.folderId) ? <SoftIconButton flat icon="folder-off" label="Remove from folder" onPress={removeSelectedFromFolder} /> : null}
+              <SoftIconButton flat icon="delete-outline" label="Move to trash" onPress={trashSelected} />
+            </View>
+          }
+        />
+      ) : (
+        <Header
+          title={<WorkspaceTitle />}
+          right={
+            <View style={styles.headerActions}>
+              <SoftIconButton flat icon="notifications-none" label="Notifications" badge={s.unread} onPress={() => router.push('/notifications')} />
+              <SoftIconButton flat icon="sort" label="Sort notes" onPress={pickSort} />
+            </View>
+          }
+        />
+      )}
       <Animated.FlatList
+        showsVerticalScrollIndicator={false}
         data={loading && notes.length === 0 ? [] : notes}
         keyExtractor={(n) => n.id}
+        // Cards redraw when the selection changes, not only when the notes do.
+        extraData={selected}
         itemLayoutAnimation={reflow}
         renderItem={({ item }) =>
+          // Notes shared with you can't be filed or trashed by you, so they can't be selected.
           isShared(item) ? (
-            <NoteCard note={item} onPress={() => openNote(item)} />
+            <NoteCard note={item} onPress={() => !selecting && openNote(item)} />
           ) : (
-            <SwipeRow note={item} onPin={() => togglePin(item)} onTrash={() => trash(item)}>
+            <SwipeRow note={item} enabled={!selecting} onPin={() => togglePin(item)} onTrash={() => trash(item)}>
               <NoteCard
                 note={item}
-                onPress={() => openNote(item)}
-                onLongPress={() => showMenu(item)}
+                selected={selected.includes(item.id)}
+                onPress={() => (selecting ? toggleSelected(item.id) : openNote(item))}
+                onLongPress={() => toggleSelected(item.id)}
                 actions={[
+                  { name: 'select', label: selected.includes(item.id) ? 'Deselect' : 'Select', run: () => toggleSelected(item.id) },
                   { name: 'pin', label: item.pinned ? 'Unpin' : 'Pin to top', run: () => togglePin(item) },
                   { name: 'trash', label: 'Move to trash', run: () => trash(item) },
                 ]}
@@ -223,13 +273,25 @@ export default function NotesScreen() {
         ListEmptyComponent={empty}
         ListFooterComponent={hasNext ? <ActivityIndicator style={styles.more} color={t.primary} /> : null}
       />
-      <SoftFab icon="add" label="New note" onPress={() => openNote(undefined, folderId)} />
+      {selecting ? null : <SoftFab icon="add" label="New note" onPress={() => openNote(undefined, folderId)} />}
     </SafeAreaView>
   );
 }
 
 /** Swipe right to reveal Pin, left to reveal Trash; tap the revealed button to do it. */
-function SwipeRow({ note, onPin, onTrash, children }: { note: Note; onPin: () => void; onTrash: () => void; children: ReactNode }) {
+function SwipeRow({
+  note,
+  enabled,
+  onPin,
+  onTrash,
+  children,
+}: {
+  note: Note;
+  enabled: boolean;
+  onPin: () => void;
+  onTrash: () => void;
+  children: ReactNode;
+}) {
   const t = useTheme();
   const action = (icon: IconName, label: string, color: string, run: () => void, side: 'left' | 'right') =>
     function Panel(_p: unknown, _x: unknown, methods: SwipeableMethods) {
@@ -246,7 +308,7 @@ function SwipeRow({ note, onPin, onTrash, children }: { note: Note; onPin: () =>
             }}
           >
             {({ pressed }) => (
-              <SoftSurface inset radius={18} style={[styles.swipeButton, { opacity: pressed ? 0.7 : 1 }]}>
+              <SoftSurface inset radius={24} style={[styles.swipeButton, { opacity: pressed ? 0.7 : 1 }]}>
                 <Icon name={icon} color={color} />
                 <T variant="small" style={{ color }}>{label}</T>
               </SoftSurface>
@@ -257,11 +319,13 @@ function SwipeRow({ note, onPin, onTrash, children }: { note: Note; onPin: () =>
     };
   return (
     <ReanimatedSwipeable
+      enabled={enabled}
       friction={1.6}
       leftThreshold={48}
       rightThreshold={48}
       overshootLeft={false}
       overshootRight={false}
+      containerStyle={styles.swipe}
       renderLeftActions={action('push-pin', note.pinned ? 'Unpin' : 'Pin', t.pin, onPin, 'left')}
       renderRightActions={action('delete-outline', 'Trash', t.error, onTrash, 'right')}
     >
@@ -283,6 +347,8 @@ const styles = StyleSheet.create({
   skeletons: { gap: 14 },
   gap: { height: 14 },
   more: { padding: 16 },
+  // The swipeable clips to its box by default, which squares off the card's shadow at the rounded corners.
+  swipe: { overflow: 'visible' },
   swipePanel: { width: 96, justifyContent: 'center' },
   swipeLeft: { paddingRight: 12 },
   swipeRight: { paddingLeft: 12 },

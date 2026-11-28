@@ -1,4 +1,3 @@
-import * as Haptics from 'expo-haptics';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
@@ -43,7 +42,6 @@ export function ActivityChart({ daily }: { daily: DayStats[] }) {
               key={daily[i].date}
               style={styles.column}
               onPress={() => {
-                Haptics.selectionAsync();
                 setPicked(selected ? null : i);
               }}
             >

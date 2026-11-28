@@ -85,6 +85,7 @@ export default function NotificationsScreen() {
         right={unread ? <LinkButton label="Mark all read" onPress={readAll} /> : null}
       />
       <FlatList
+        showsVerticalScrollIndicator={false}
         data={items ?? []}
         keyExtractor={(n) => n.id}
         contentContainerStyle={styles.list}
@@ -114,7 +115,7 @@ export default function NotificationsScreen() {
               label={`${item.readAt ? '' : 'Unread. '}${text}`}
               style={styles.row}
             >
-              <SoftSurface inset radius={14} style={styles.icon}>
+              <SoftSurface inset radius={18} style={styles.icon}>
                 <Icon name={shared ? 'person-add-alt' : 'person-remove'} size={20} color={shared ? t.success : t.muted} />
               </SoftSurface>
               <View style={styles.fill}>

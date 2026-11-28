@@ -24,7 +24,6 @@ const light = {
   pressed: 'inset 3px 3px 6px rgba(151,163,180,0.4), inset -3px -3px 6px rgba(255,255,255,0.92)',
   primaryShadow: '3px 4px 8px rgba(34,43,55,0.2)',
   pill: '2px 2px 6px rgba(163,174,190,0.24), -2px -2px 6px rgba(255,255,255,0.72)',
-  navShadow: '0px -3px 10px rgba(163,174,190,0.38)',
 };
 
 export type Theme = typeof light;
@@ -48,7 +47,6 @@ const dark: Theme = {
   pressed: 'inset 2px 2px 5px rgba(0,0,0,0.32), inset -2px -2px 5px rgba(255,255,255,0.02)',
   primaryShadow: '3px 4px 8px rgba(0,0,0,0.25)',
   pill: '2px 2px 6px rgba(0,0,0,0.2), -2px -2px 6px rgba(255,255,255,0.016)',
-  navShadow: '0px -3px 10px rgba(0,0,0,0.28)',
 };
 
 /** Inter, loaded in the root layout. Set weight through the family: `fontWeight` would fall back to Roboto on Android. */

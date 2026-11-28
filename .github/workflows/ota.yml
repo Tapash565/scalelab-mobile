@@ -1,0 +1,62 @@
+name: OTA update
+
+# Publishes the JavaScript bundle as an over-the-air update (EAS Update, channel "production"). Installed release builds
+# check for it on launch, download it in the background and run it from the next launch, with no APK and no prompt.
+#
+# An update reaches only APKs whose app.json "version" matches (runtimeVersion policy "appVersion"). Changes to native
+# code or native config (package.json dependencies, app.json) must ship as an APK release instead: bump the version and
+# push a tag (release.yml). This workflow skips publishing for a push that touches those files, since an OTA built from
+# them would crash on installs that lack the new native code.
+#
+# Secret: EXPO_TOKEN (an expo.dev access token for the "tapash565" account)
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "assets/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: ota
+
+env:
+  EXPO_PUBLIC_API_URL: https://scalelab-api.onrender.com
+  EXPO_PUBLIC_WEB_URL: https://scalelab-eta.vercel.app
+  NODE_ENV: production
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Skip native changes
+        id: native
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -qxE 'package(-lock)?\.json|app\.json'; then
+            echo "::notice::package.json or app.json changed, so this ships as an APK release (version bump and tag), not an OTA update."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.native.outputs.skip != 'true'
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+        if: steps.native.outputs.skip != 'true'
+
+      - name: Publish
+        if: steps.native.outputs.skip != 'true'
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          # Through env, not ${{ }} in the script: a commit message is untrusted text.
+          MESSAGE: ${{ github.event.head_commit.message || 'Manual update' }}
+        run: npx eas-cli update --channel production --message "${MESSAGE%%$'\n'*}" --non-interactive

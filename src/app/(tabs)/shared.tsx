@@ -68,6 +68,7 @@ export default function SharedScreen() {
     <SafeAreaView edges={['top']} style={styles.fill}>
       <Header title="Shared with me" />
       <FlatList
+        showsVerticalScrollIndicator={false}
         data={notes}
         keyExtractor={(n) => n.id}
         contentContainerStyle={styles.list}

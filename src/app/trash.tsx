@@ -1,4 +1,3 @@
-import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from 'react-native';
@@ -66,7 +65,6 @@ export default function TrashScreen() {
         });
         if (!ok) return;
         await session.api.deleteForever(note.id);
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         drop(note.id);
       }
     } catch (e) {
@@ -84,7 +82,6 @@ export default function TrashScreen() {
     if (!ok) return;
     try {
       const count = await session.api.emptyTrash();
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setNotes([]);
       toast(count === 1 ? '1 note deleted' : `${count} notes deleted`);
     } catch (e) {
@@ -106,6 +103,7 @@ export default function TrashScreen() {
         right={notes?.length ? <LinkButton label="Empty" color={t.error} onPress={emptyTrash} /> : null}
       />
       <FlatList
+        showsVerticalScrollIndicator={false}
         data={notes ?? []}
         keyExtractor={(n) => n.id}
         contentContainerStyle={styles.list}

@@ -57,6 +57,7 @@ export default function FoldersScreen() {
     <SafeAreaView edges={['top']} style={styles.fill}>
       <Header title={<WorkspaceTitle />} right={<SoftIconButton flat icon="delete-outline" label="Trash" onPress={() => router.push('/trash')} />} />
       <FlatList
+        showsVerticalScrollIndicator={false}
         data={s.folders}
         keyExtractor={(f) => f.id}
         contentContainerStyle={styles.list}
@@ -74,7 +75,7 @@ export default function FoldersScreen() {
             onLongPress={() => manage(item)}
             actions={[{ name: 'manage', label: 'Rename or delete', run: () => manage(item) }]}
           >
-            <SoftSurface inset radius={12} style={styles.folderIcon}>
+            <SoftSurface inset radius={16} style={styles.folderIcon}>
               <Icon name="folder-open" size={20} color={t.muted} />
             </SoftSurface>
             <View style={styles.fill}>

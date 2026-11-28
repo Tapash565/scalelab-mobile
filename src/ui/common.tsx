@@ -69,7 +69,7 @@ export function MessageBody({ icon, title, body, action }: { icon: IconName; tit
 
 export function Banner({ icon, text }: { icon: IconName; text: string }) {
   return (
-    <SoftSurface inset radius={14} style={styles.banner}>
+    <SoftSurface inset radius={18} style={styles.banner}>
       <Icon name={icon} size={20} />
       <T style={styles.flex}>{text}</T>
     </SoftSurface>
@@ -141,7 +141,7 @@ export function WorkspaceTitle() {
   };
 
   return (
-    <SoftSurface flat radius={12} onPress={showSwitcher} label={`Workspace ${name}. Switch workspace`} style={styles.workspace}>
+    <SoftSurface flat radius={16} onPress={showSwitcher} label={`Workspace ${name}. Switch workspace`} style={styles.workspace}>
       <T variant="title" numberOfLines={1} style={styles.shrink}>{name}</T>
       <Icon name="expand-more" />
     </SoftSurface>
@@ -150,8 +150,20 @@ export function WorkspaceTitle() {
 
 export type CardAction = { name: string; label: string; run: () => void };
 
-/** A note in a list: pin mark, title, date, two lines of text, checklist progress, and where it lives. */
-export function NoteCard({ note, onPress, onLongPress, actions }: { note: Note; onPress: () => void; onLongPress?: () => void; actions?: CardAction[] }) {
+/** A note in a list: pin mark, title, date, two lines of text, checklist progress, and where it lives. `selected` rings it and shows a check. */
+export function NoteCard({
+  note,
+  onPress,
+  onLongPress,
+  actions,
+  selected,
+}: {
+  note: Note;
+  onPress: () => void;
+  onLongPress?: () => void;
+  actions?: CardAction[];
+  selected?: boolean;
+}) {
   const session = useSession();
   const t = useTheme();
   const folder = session.folders.find((f) => f.id === note.folderId);
@@ -162,8 +174,9 @@ export function NoteCard({ note, onPress, onLongPress, actions }: { note: Note; 
   const preview = previewText(note.content);
   const { done, total } = progress(note.content);
   return (
-    <SoftSurface onPress={onPress} onLongPress={onLongPress} actions={actions} style={styles.card}>
+    <SoftSurface onPress={onPress} onLongPress={onLongPress} actions={actions} ring={selected} selected={selected} style={styles.card}>
       <View style={styles.cardTop}>
+        {selected ? <Icon name="check-circle" size={20} color={t.primary} /> : null}
         {note.pinned ? (
           <View accessibilityLabel="Pinned" accessible>
             <Icon name="push-pin" size={16} color={t.pin} />
@@ -175,10 +188,8 @@ export function NoteCard({ note, onPress, onLongPress, actions }: { note: Note; 
       {preview ? <T numberOfLines={2} style={styles.cardBody}>{preview}</T> : null}
       {total > 0 ? (
         <View style={styles.cardProgress} accessible accessibilityLabel={`Checklist, ${done} of ${total} done`}>
-          <View style={styles.flex}>
-            <Meter value={done / total} />
-          </View>
           <T variant="small" muted style={styles.tabular}>{done}/{total}</T>
+          <Meter value={done / total} />
         </View>
       ) : null}
       {where ? (
@@ -206,7 +217,7 @@ const styles = StyleSheet.create({
   workspace: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48, paddingHorizontal: 8, maxWidth: '100%' },
   card: { padding: 16 },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  cardProgress: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 },
+  cardProgress: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 10, marginTop: 10 },
   tabular: { fontVariant: ['tabular-nums'] },
   cardBody: { marginTop: 4 },
   cardWhere: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 },

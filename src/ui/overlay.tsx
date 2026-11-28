@@ -200,7 +200,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
         <View accessibilityViewIsModal style={[styles.sheet, { backgroundColor: t.surface, paddingBottom: insets.bottom + 16 }]}>
           <View style={[styles.handle, { backgroundColor: t.muted }]} />
           <T variant="title" accessibilityRole="header" style={styles.sheetTitle}>{title}</T>
-          <ScrollView>{children}</ScrollView>
+          <ScrollView showsVerticalScrollIndicator={false}>{children}</ScrollView>
         </View>
       </View>
     </Modal>
@@ -211,10 +211,10 @@ const styles = StyleSheet.create({
   gap: { marginBottom: 16 },
   // Sits above the tab bar and the floating + button (bottom offset set inline with the safe area).
   toastWrap: { position: 'absolute', left: 16, right: 16 },
-  toast: { borderRadius: 14, paddingLeft: 16, paddingRight: 4, minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  toast: { borderRadius: 18, paddingLeft: 16, paddingRight: 4, minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 8 },
   toastText: { flex: 1, paddingVertical: 14 },
   backdrop: { flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(0,0,0,0.35)' },
-  dialog: { borderRadius: 24, borderWidth: 1, padding: 24, paddingBottom: 12, maxWidth: 480, width: '100%', alignSelf: 'center' },
+  dialog: { borderRadius: 30, borderWidth: 1, padding: 24, paddingBottom: 12, maxWidth: 480, width: '100%', alignSelf: 'center' },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 16, gap: 4 },
   sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.35)' },
   sheet: { borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, maxHeight: '80%' },

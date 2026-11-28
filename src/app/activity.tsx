@@ -37,6 +37,7 @@ export default function ActivityScreen() {
     <SafeAreaView style={styles.fill}>
       <Header left={<SoftIconButton flat icon="arrow-back" label="Back" onPress={() => router.back()} />} title="Activity" />
       <FlatList
+        showsVerticalScrollIndicator={false}
         data={items ?? []}
         keyExtractor={(a) => a.id}
         contentContainerStyle={styles.list}
